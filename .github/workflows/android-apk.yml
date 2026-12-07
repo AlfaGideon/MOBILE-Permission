@@ -75,6 +75,46 @@ jobs:
             echo "| Дата | \`$(date -u '+%Y-%m-%d %H:%M:%S UTC')\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: 🔍 Диагностика зависимостей Shizuku
+        run: |
+          set +e
+          {
+            echo "### 🔍 Shizuku API в Maven Central"
+            echo ""
+            echo "- Опубликованные версии api:"
+            curl -s --max-time 30 https://repo1.maven.org/maven2/dev/rikka/shizuku/api/maven-metadata.xml \
+              | grep -o '<version>[^<]*</version>' | tr '\n' ' '
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+          BODY=$(mktemp)
+          {
+            echo "## Диагностика Shizuku API (minCompileSdk / minAgpVersion)"
+            echo ""
+            echo '```'
+            echo "--- версии api ---"
+            curl -s --max-time 30 https://repo1.maven.org/maven2/dev/rikka/shizuku/api/maven-metadata.xml \
+              | grep -o '<version>[^<]*</version>' | tr '\n' ' '
+            echo ""
+            for art in api provider aidl; do
+              for v in 13.1.5 13.1.4; do
+                echo "--- $art $v ---"
+                curl -s --max-time 60 -o "/tmp/shiz-$art-$v.aar" \
+                  "https://repo1.maven.org/maven2/dev/rikka/shizuku/$art/$v/$art-$v.aar"
+                if [ -s "/tmp/shiz-$art-$v.aar" ]; then
+                  unzip -p "/tmp/shiz-$art-$v.aar" META-INF/com/android/build/gradle/aar-metadata.properties 2>/dev/null
+                  echo ""
+                else
+                  echo "не найден"
+                  echo ""
+                fi
+              done
+            done
+            echo '```'
+          } > "$BODY"
+          gh issue create --repo "${{ github.repository }}" \
+            --title "🔍 Диагностика Shizuku API" --body-file "$BODY" 2>/dev/null || true
+          exit 0
+
       - name: 🖥️ Проверка ПК-панели
         run: |
           set -o pipefail

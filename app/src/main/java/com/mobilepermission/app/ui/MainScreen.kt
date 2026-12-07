@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.mobilepermission.app.data.*
+import com.mobilepermission.app.updater.CommandRunner
 import com.mobilepermission.app.updater.UpdateManager
 import com.mobilepermission.app.utils.AppScanner
 import com.mobilepermission.app.utils.PermissionHelper
@@ -39,6 +40,7 @@ fun MainScreen() {
     var otaChecking by remember { mutableStateOf(false) }
     var otaProgress by remember { mutableStateOf(-1) }
     var otaStatus by remember { mutableStateOf("") }
+    var actionResult by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
@@ -107,11 +109,28 @@ fun MainScreen() {
                     }
                 }
             }
+            if (actionResult.isNotEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(actionResult, style = MaterialTheme.typography.bodySmall)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "Нажмите, чтобы скрыть",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.clickable { actionResult = "" }
+                        )
+                    }
+                }
+            }
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Приложения") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("QUERY_ALL_PACKAGES") })
                 Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Разрешения") })
                 Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Обновления") })
+                Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Привилегии") })
             }
             if (apps.isNotEmpty() && selectedTab == 0 && selectedApp == null) {
                 Row(
@@ -152,28 +171,45 @@ fun MainScreen() {
                             onOpenDetails = { PermissionHelper.openAppDetails(context, selectedApp!!.packageName) },
                             onPermissionAction = { permission, grant ->
                                 val pkg = selectedApp!!.packageName
-                                val ok = if (grant) {
-                                    PermissionHelper.tryGrantViaRoot(pkg, permission)
+                                val command = if (grant) {
+                                    PermissionHelper.grantCommand(pkg, permission)
                                 } else {
-                                    PermissionHelper.tryRevokeViaRoot(pkg, permission)
+                                    PermissionHelper.revokeCommand(pkg, permission)
                                 }
-                                if (!ok) {
-                                    // Без root Android это запрещает — открываем настройки разрешений
-                                    PermissionHelper.openAppPermissions(context, pkg)
+                                if (command == null) {
+                                    // Отозвать нельзя — ведём на экран, где есть переключатель
+                                    PermissionHelper.openPermissionSettings(context, pkg, permission)
+                                } else {
+                                    scope.launch {
+                                        val result = CommandRunner.run(context, command)
+                                        actionResult =
+                                            "${if (grant) "Выдано" else "Отозвано"} (${result.source}):\n${result.output}"
+                                        apps = AppScanner.scanInstalledApps(context)
+                                        selectedApp = apps.firstOrNull { it.packageName == pkg }
+                                    }
                                 }
+                            },
+                            onInspectPermission = { permission ->
+                                val pkg = selectedApp!!.packageName
+                                val command = PermissionHelper.inspectCommand(pkg, permission)
                                 scope.launch {
-                                    apps = AppScanner.scanInstalledApps(context)
-                                    selectedApp = apps.firstOrNull { it.packageName == pkg }
+                                    val result = CommandRunner.run(context, command)
+                                    actionResult = "Проверка (${result.source}):\n${result.output}"
                                 }
                             },
                             onCopyAdbFor = { permission ->
                                 val pkg = selectedApp!!.packageName
-                                val command = if (selectedApp!!.isGranted(permission)) {
-                                    PermissionHelper.adbRevokeCommand(pkg, permission)
-                                } else {
-                                    PermissionHelper.adbGrantCommand(pkg, permission)
-                                }
-                                PermissionHelper.copyToClipboard(context, "ADB", command)
+                                val granted = selectedApp!!.isGranted(permission)
+                                PermissionHelper.copyToClipboard(
+                                    context,
+                                    "ADB",
+                                    PermissionHelper.adbCommandFor(pkg, permission, granted)
+                                )
+                            },
+                            onOpenPermissionSettings = { permission ->
+                                PermissionHelper.openPermissionSettings(
+                                    context, selectedApp!!.packageName, permission
+                                )
                             }
                         )
                     } else {
@@ -187,31 +223,49 @@ fun MainScreen() {
                 2 -> AllPermissionsScreen(
                     permissions = remember(apps) { AppScanner.collectAllPermissions(apps) },
                     onAction = { packageName, permission, grant ->
-                        val ok = if (grant) {
-                            PermissionHelper.tryGrantViaRoot(packageName, permission)
+                        val command = if (grant) {
+                            PermissionHelper.grantCommand(packageName, permission)
                         } else {
-                            PermissionHelper.tryRevokeViaRoot(packageName, permission)
+                            PermissionHelper.revokeCommand(packageName, permission)
                         }
-                        if (!ok) {
-                            PermissionHelper.openAppPermissions(context, packageName)
+                        if (command == null) {
+                            PermissionHelper.openPermissionSettings(context, packageName, permission)
+                        } else {
+                            scope.launch {
+                                val result = CommandRunner.run(context, command)
+                                actionResult =
+                                    "${if (grant) "Выдано" else "Отозвано"} (${result.source}):\n${result.output}"
+                                apps = AppScanner.scanInstalledApps(context)
+                            }
                         }
+                    },
+                    onInspect = { packageName, permission ->
+                        val command = PermissionHelper.inspectCommand(packageName, permission)
                         scope.launch {
-                            apps = AppScanner.scanInstalledApps(context)
+                            val result = CommandRunner.run(context, command)
+                            actionResult = "Проверка (${result.source}):\n${result.output}"
                         }
                     },
                     onCopyAdb = { packageName, permission, granted ->
-                        val command = if (granted) {
-                            PermissionHelper.adbRevokeCommand(packageName, permission)
-                        } else {
-                            PermissionHelper.adbGrantCommand(packageName, permission)
-                        }
-                        PermissionHelper.copyToClipboard(context, "ADB", command)
+                        PermissionHelper.copyToClipboard(
+                            context,
+                            "ADB",
+                            PermissionHelper.adbCommandFor(packageName, permission, granted)
+                        )
                     },
                     onOpenApp = { packageName ->
                         selectedApp = apps.firstOrNull { it.packageName == packageName }
                         selectedTab = 0
+                    },
+                    onOpenPermissionSettings = { packageName, permission ->
+                        PermissionHelper.openPermissionSettings(context, packageName, permission)
                     }
                 )
+                4 -> PrivilegesScreen(onRefresh = {
+                    scope.launch {
+                        apps = AppScanner.scanInstalledApps(context)
+                    }
+                })
                 3 -> UpdateScreen(
                     checking = otaChecking,
                     release = otaRelease,
@@ -396,7 +450,9 @@ fun AppDetailScreen(
     onOpenSettings: () -> Unit,
     onOpenDetails: () -> Unit,
     onPermissionAction: (String, Boolean) -> Unit,
-    onCopyAdbFor: (String) -> Unit
+    onInspectPermission: (String) -> Unit,
+    onCopyAdbFor: (String) -> Unit,
+    onOpenPermissionSettings: (String) -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
@@ -423,18 +479,20 @@ fun AppDetailScreen(
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row {
-                        Button(onClick = { onPermissionAction(PermissionHelper.QUERY_ALL_PACKAGES, false) }) {
-                            Text("Отключить")
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        OutlinedButton(onClick = { onPermissionAction(PermissionHelper.QUERY_ALL_PACKAGES, true) }) {
-                            Text("Включить")
-                        }
-                    }
+                    Text(
+                        "Важно: отозвать это разрешение нельзя. Оно действует, пока объявлено в манифесте приложения. " +
+                        "pm revoke для него не работает — платформа отвечает «is not a changeable permission type», " +
+                        "а режим AppOps (allow/ignore) на видимость пакетов не влияет. " +
+                        "Помогает только обновление приложения или его удаление.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row {
-                        OutlinedButton(onClick = onOpenDetails, modifier = Modifier.weight(1f)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { onInspectPermission(PermissionHelper.QUERY_ALL_PACKAGES) }) {
+                            Text("Проверить режим")
+                        }
+                        OutlinedButton(onClick = onOpenDetails) {
                             Text("Настройки приложения")
                         }
                     }
@@ -444,11 +502,6 @@ fun AppDetailScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Скопировать ADB-команду")
                     }
-                    Text(
-                        "Без root Android не позволяет напрямую отзывать или выдавать это разрешение — " +
-                        "откроются настройки. На root-устройстве выполняется pm revoke / pm grant.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -471,15 +524,17 @@ fun AppDetailScreen(
                 granted = app.isGranted(perm),
                 onRevoke = { onPermissionAction(perm, false) },
                 onGrant = { onPermissionAction(perm, true) },
-                onCopyAdb = { onCopyAdbFor(perm) }
+                onInspect = { onInspectPermission(perm) },
+                onCopyAdb = { onCopyAdbFor(perm) },
+                onOpenSettings = { onOpenPermissionSettings(perm) }
             )
         }
     }
 }
 
 /**
- * Карточка одного разрешения: состояние (выдано / не выдано) и кнопки
- * «Отозвать» либо «Разрешить», плюс копирование ADB-команды.
+ * Карточка одного разрешения: состояние (выдано / не выдано), тип разрешения
+ * и кнопки действия, подходящие именно для этого типа.
  */
 @Composable
 fun PermissionCard(
@@ -487,9 +542,14 @@ fun PermissionCard(
     granted: Boolean,
     onRevoke: () -> Unit,
     onGrant: () -> Unit,
-    onCopyAdb: () -> Unit
+    onInspect: (() -> Unit)? = null,
+    onCopyAdb: () -> Unit,
+    onOpenSettings: (() -> Unit)? = null
 ) {
     val detail = describePermission(permission)
+    val kind = detail.kind
+    val canAct = kind.supportsShellCommand
+
     Card(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         colors = if (granted) {
@@ -507,6 +567,11 @@ fun PermissionCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
                     )
+                    Text(
+                        kind.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 if (detail.isQueryAllPackages) {
                     Icon(
@@ -518,6 +583,14 @@ fun PermissionCard(
             }
             Text(detail.name, style = MaterialTheme.typography.bodySmall)
             Text(detail.description, style = MaterialTheme.typography.bodySmall)
+            if (kind == PermissionKind.MANIFEST) {
+                Text(
+                    "Отозвать нельзя: действует, пока объявлено в манифесте. Поможет обновление или удаление приложения.",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
             if (detail.isDangerous) {
                 Text(
                     "Опасное разрешение",
@@ -527,10 +600,22 @@ fun PermissionCard(
             }
             Spacer(modifier = Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (granted) {
-                    OutlinedButton(onClick = onRevoke) { Text("Отозвать") }
+                if (canAct) {
+                    if (granted) {
+                        Button(onClick = onRevoke) { Text("Отозвать") }
+                    } else {
+                        Button(onClick = onGrant) { Text("Разрешить") }
+                    }
+                    if (onOpenSettings != null) {
+                        OutlinedButton(onClick = onOpenSettings) { Text("В настройки") }
+                    }
+                } else if (kind == PermissionKind.MANIFEST) {
+                    if (onInspect != null) {
+                        Button(onClick = onInspect) { Text("Проверить режим") }
+                    }
+                    OutlinedButton(onClick = onOpenSettings ?: {}) { Text("В настройки") }
                 } else {
-                    Button(onClick = onGrant) { Text("Разрешить") }
+                    OutlinedButton(onClick = onOpenSettings ?: {}) { Text("Открыть в настройках") }
                 }
                 OutlinedButton(onClick = onCopyAdb) {
                     Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -557,12 +642,20 @@ fun QueryAllPackagesScreen(apps: List<InstalledApp>, onAppClick: (InstalledApp) 
         Text("Найдено приложений с этим разрешением: ${offenders.size}", fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(8.dp))
         Button(onClick = { PermissionHelper.openSpecialAccessAllApps(context) }, modifier = Modifier.fillMaxWidth()) {
-            Text("Открыть «Специальный доступ» для отключения")
+            Text("Открыть «Видеть все приложения»")
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            "Как отключить: Настройки → Приложения → Специальный доступ → «Видеть все приложения» / «Запрос информации обо всех пакетах» → выберите приложение → Отклонить. " +
-            "На Android 11+ это делается в App info → Permissions, либо через ADB: pm revoke <package> android.permission.QUERY_ALL_PACKAGES",
+            "Как это работает на самом деле: QUERY_ALL_PACKAGES действует, пока приложение объявляет его в манифесте. " +
+            "Платформа отклоняет pm revoke для этого разрешения («is not a changeable permission type»), " +
+            "а режим AppOps (allow/ignore) на видимость пакетов не влияет — её определяет объявление в манифесте.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            "Реальные способы: 1) обновить приложение — если разработчик убрал запрос; " +
+            "2) отключить или удалить приложение; " +
+            "3) у части OEM есть экран «Настройки → Приложения → Специальный доступ → Видеть все приложения».",
             style = MaterialTheme.typography.bodySmall
         )
         Spacer(modifier = Modifier.height(12.dp))

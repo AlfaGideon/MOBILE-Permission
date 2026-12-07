@@ -28,12 +28,53 @@ data class AppPermission(
     val isSystemApp: Boolean
 )
 
+/**
+ * Тип разрешения — от него зависит, как именно его можно отозвать или выдать.
+ *
+ * RUNTIME        — «опасное» разрешение, отзывается обычным `pm revoke` / `pm grant`.
+ * APP_OP         — управляется AppOps: `appops set <pkg> <OP> ignore|allow`.
+ * BATTERY        — исключение из оптимизации батареи: `cmd deviceidle whitelist -pkg <pkg>`.
+ * SPECIAL_ACCESS — переключатель живёт в отдельном экране настроек.
+ * MANIFEST       — действует, пока объявлено в манифесте приложения; отозвать нельзя.
+ * NORMAL         — обычное разрешение, платформа не даёт его отозвать ничем.
+ */
+enum class PermissionKind {
+    RUNTIME,
+    APP_OP,
+    BATTERY,
+    SPECIAL_ACCESS,
+    MANIFEST,
+    NORMAL
+}
+
+/** Человеческое название типа — используется в интерфейсе. */
+val PermissionKind.title: String
+    get() = when (this) {
+        PermissionKind.RUNTIME -> "Опасное разрешение — отзывается командой pm revoke"
+        PermissionKind.APP_OP -> "Управляется через AppOps (appops set)"
+        PermissionKind.BATTERY -> "Отключается через оптимизацию батареи"
+        PermissionKind.SPECIAL_ACCESS -> "Только через экран специального доступа"
+        PermissionKind.MANIFEST -> "Действует, пока объявлено в манифесте — отозвать нельзя"
+        PermissionKind.NORMAL -> "Обычное системное разрешение — отзыв недоступен"
+    }
+
+/** Можно ли это разрешение отозвать командой (а не через настройки). */
+val PermissionKind.supportsShellCommand: Boolean
+    get() = this == PermissionKind.RUNTIME ||
+        this == PermissionKind.APP_OP ||
+        this == PermissionKind.BATTERY
+
 data class PermissionDetail(
     val name: String,
     val shortName: String,
     val description: String,
     val isDangerous: Boolean,
-    val isQueryAllPackages: Boolean
+    val isQueryAllPackages: Boolean,
+    val kind: PermissionKind = PermissionKind.NORMAL,
+    /** Имя операции AppOps для команды `appops set`. */
+    val appOp: String? = null,
+    /** Экран настроек, где есть переключатель этого разрешения. */
+    val settingsAction: String? = null
 )
 
 data class OtaRelease(
@@ -48,43 +89,170 @@ enum class RiskLevel {
     SAFE, WARNING, DANGER
 }
 
+/** Опасные (runtime) разрешения — их можно отзывать через `pm revoke`. */
+private val RUNTIME_PERMISSIONS = setOf(
+    "READ_CALENDAR", "WRITE_CALENDAR", "CAMERA", "READ_CONTACTS", "WRITE_CONTACTS",
+    "GET_ACCOUNTS", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION",
+    "ACCESS_BACKGROUND_LOCATION", "RECORD_AUDIO", "READ_PHONE_STATE", "READ_PHONE_NUMBERS",
+    "CALL_PHONE", "ANSWER_PHONE_CALLS", "READ_CALL_LOG", "WRITE_CALL_LOG", "ADD_VOICEMAIL",
+    "USE_SIP", "PROCESS_OUTGOING_CALLS", "BODY_SENSORS", "SEND_SMS", "RECEIVE_SMS",
+    "READ_SMS", "RECEIVE_WAP_PUSH", "RECEIVE_MMS", "READ_EXTERNAL_STORAGE",
+    "WRITE_EXTERNAL_STORAGE", "ACCESS_MEDIA_LOCATION", "POST_NOTIFICATIONS",
+    "BLUETOOTH_SCAN", "BLUETOOTH_ADVERTISE", "BLUETOOTH_CONNECT", "NEARBY_WIFI_DEVICES",
+    "UWB_RANGING", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_AUDIO",
+    "READ_MEDIA_VISUAL_USER_SELECTED", "ACCEPT_HANDOVER", "ACTIVITY_RECOGNITION",
+    "MANAGE_MEDIA"
+)
+
+/**
+ * Разрешения, управляемые через AppOps.
+ * Значение — имя операции для команды `appops set <pkg> <OP> ignore|allow`.
+ *
+ * Первые привязки (permission → AppOp) сверены с актуальным AOSP
+ * (core/java/android/app/AppOpsManager.java). Специальные операции в конце
+ * существуют как отдельные AppOp и работают через `appops set` без привязки
+ * к manifest-разрешению.
+ */
+private val APP_OP_PERMISSIONS = mapOf(
+    "ACCESS_COARSE_LOCATION" to "COARSE_LOCATION",
+    "ACCESS_FINE_LOCATION" to "FINE_LOCATION",
+    "CAMERA" to "CAMERA",
+    "RECORD_AUDIO" to "RECORD_AUDIO",
+    "READ_CONTACTS" to "READ_CONTACTS",
+    "WRITE_CONTACTS" to "WRITE_CONTACTS",
+    "READ_CALENDAR" to "READ_CALENDAR",
+    "WRITE_CALENDAR" to "WRITE_CALENDAR",
+    "READ_CALL_LOG" to "READ_CALL_LOG",
+    "WRITE_CALL_LOG" to "WRITE_CALL_LOG",
+    "CALL_PHONE" to "CALL_PHONE",
+    "READ_SMS" to "READ_SMS",
+    "RECEIVE_SMS" to "RECEIVE_SMS",
+    "RECEIVE_MMS" to "RECEIVE_MMS",
+    "RECEIVE_WAP_PUSH" to "RECEIVE_WAP_PUSH",
+    "SEND_SMS" to "SEND_SMS",
+    "PACKAGE_USAGE_STATS" to "GET_USAGE_STATS",
+    "LOADER_USAGE_STATS" to "LOADER_USAGE_STATS",
+    "POST_NOTIFICATIONS" to "POST_NOTIFICATION",
+    "WRITE_SETTINGS" to "WRITE_SETTINGS",
+    "ACCESS_WIFI_STATE" to "WIFI_SCAN",
+    "VIBRATE" to "VIBRATE",
+    "WAKE_LOCK" to "WAKE_LOCK",
+    // Специальные операции AppOps (без привязки к manifest-разрешению)
+    "SYSTEM_ALERT_WINDOW" to "SYSTEM_ALERT_WINDOW",
+    "REQUEST_INSTALL_PACKAGES" to "REQUEST_INSTALL_PACKAGES",
+    "SCHEDULE_EXACT_ALARM" to "SCHEDULE_EXACT_ALARM"
+)
+
+/** Экраны настроек, где есть переключатель специального доступа. */
+private val SPECIAL_ACCESS_ACTIONS = mapOf(
+    "REQUEST_INSTALL_PACKAGES" to "android.settings.MANAGE_UNKNOWN_APP_SOURCES",
+    "SCHEDULE_EXACT_ALARM" to "android.settings.REQUEST_SCHEDULE_EXACT_ALARM",
+    "PACKAGE_USAGE_STATS" to "android.settings.USAGE_ACCESS_SETTINGS",
+    "BIND_NOTIFICATION_LISTENER_SERVICE" to "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS",
+    "SYSTEM_ALERT_WINDOW" to "android.settings.action.MANAGE_OVERLAY_PERMISSION",
+    "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" to "android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS",
+    "BIND_ACCESSIBILITY_SERVICE" to "android.settings.ACCESSIBILITY_SETTINGS",
+    "WRITE_SETTINGS" to "android.settings.WRITE_SETTINGS",
+    "QUERY_ALL_PACKAGES" to "android.settings.MANAGE_ALL_APPLICATIONS_SETTINGS"
+)
+
+private val DESCRIPTIONS: Map<String, Pair<String, Boolean>> = mapOf(
+    "QUERY_ALL_PACKAGES" to (
+        "Запрос информации обо всех пакетах: приложение получает полный список установленных программ. " +
+            "Банковские приложения могут по нему определять root, VPN, эмуляторы и конкурентов и ограничивать свою работу. " +
+            "Разрешение действует, пока оно объявлено в манифесте приложения — отозвать его нельзя, " +
+            "нужно обновление приложения или его удаление." to true
+        ),
+    "CALL_PHONE" to ("Совершение звонков без подтверждения" to true),
+    "RECORD_AUDIO" to ("Запись аудио / доступ к микрофону" to true),
+    "CAMERA" to ("Доступ к камере" to true),
+    "ACCESS_FINE_LOCATION" to ("Точное местоположение (GPS)" to true),
+    "ACCESS_COARSE_LOCATION" to ("Приблизительное местоположение" to true),
+    "ACCESS_BACKGROUND_LOCATION" to ("Местоположение в фоне" to true),
+    "READ_CONTACTS" to ("Чтение контактов" to true),
+    "READ_SMS" to ("Чтение SMS" to true),
+    "RECEIVE_SMS" to ("Приём SMS" to true),
+    "READ_CALL_LOG" to ("Чтение журнала звонков" to true),
+    "BODY_SENSORS" to ("Доступ к датчикам тела (пульс и т.д.)" to true),
+    "ACTIVITY_RECOGNITION" to ("Распознавание физической активности" to true),
+    "READ_EXTERNAL_STORAGE" to ("Чтение файлов во внешнем хранилище" to true),
+    "WRITE_EXTERNAL_STORAGE" to ("Запись файлов во внешнее хранилище" to true),
+    "READ_MEDIA_IMAGES" to ("Чтение фото и изображений" to true),
+    "READ_MEDIA_VIDEO" to ("Чтение видео" to true),
+    "READ_MEDIA_AUDIO" to ("Чтение аудио" to true),
+    "BLUETOOTH_CONNECT" to ("Подключение к Bluetooth-устройствам" to true),
+    "BLUETOOTH_SCAN" to ("Поиск Bluetooth-устройств рядом" to true),
+    "NEARBY_WIFI_DEVICES" to ("Поиск Wi-Fi устройств рядом" to true),
+    "POST_NOTIFICATIONS" to ("Показ уведомлений" to true),
+    "SCHEDULE_EXACT_ALARM" to ("Точные будильники и таймеры — приложение может будить вас в любой момент" to false),
+    "USE_FULL_SCREEN_INTENT" to ("Полноэкранные уведомления" to true),
+    "REQUEST_INSTALL_PACKAGES" to ("Установка других приложений прямо из этого приложения" to false),
+    "SYSTEM_ALERT_WINDOW" to ("Окна поверх других приложений" to false),
+    "BIND_ACCESSIBILITY_SERVICE" to ("Сервис доступности — может читать весь экран и нажимать кнопки" to false),
+    "BIND_NOTIFICATION_LISTENER_SERVICE" to ("Доступ к уведомлениям всех приложений" to false),
+    "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" to ("Отключение оптимизации батареи — работает в фоне без ограничений" to false),
+    "PACKAGE_USAGE_STATS" to ("Статистика использования приложений — видно, какие программы вы запускаете" to false),
+    "GET_TASKS" to ("Список запущенных задач" to true),
+    "WRITE_SETTINGS" to ("Изменение системных настроек" to false),
+    "MANAGE_EXTERNAL_STORAGE" to ("Доступ ко всем файлам на устройстве" to false),
+    "WAKE_LOCK" to ("Запрет устройству засыпать — держит процессы в фоне" to false),
+    "CHANGE_WIFI_STATE" to ("Включение и выключение Wi-Fi" to false),
+    "ACCESS_NETWORK_STATE" to ("Просмотр сетевых подключений" to false),
+    "ACCESS_WIFI_STATE" to ("Просмотр подключений Wi-Fi" to false),
+    "INTERNET" to ("Неограниченный доступ к интернету" to false),
+    "RECEIVE_BOOT_COMPLETED" to ("Запуск при включении устройства" to false)
+)
+
 fun describePermission(permission: String): PermissionDetail {
     val short = permission.substringAfterLast(".")
-    val (desc, dangerous, isQuery) = when (permission) {
-        "android.permission.QUERY_ALL_PACKAGES" -> Triple(
-            "Запрос информации обо всех пакетах. Позволяет приложению видеть ВСЕ установленные приложения на устройстве. Банковские и другие приложения могут по списку установленных приложений делать выводы (например, наличие root, VPN, конкурентов) и ограничивать функциональность.",
-            true, true
-        )
-        "android.permission.CALL_PHONE" -> Triple("Совершение звонков без подтверждения", true, false)
-        "android.permission.RECORD_AUDIO" -> Triple("Запись аудио / доступ к микрофону", true, false)
-        "android.permission.CAMERA" -> Triple("Доступ к камере", true, false)
-        "android.permission.ACCESS_FINE_LOCATION" -> Triple("Точное местоположение (GPS)", true, false)
-        "android.permission.ACCESS_COARSE_LOCATION" -> Triple("Приблизительное местоположение", true, false)
-        "android.permission.READ_CONTACTS" -> Triple("Чтение контактов", true, false)
-        "android.permission.READ_SMS" -> Triple("Чтение SMS", true, false)
-        "android.permission.READ_CALL_LOG" -> Triple("Чтение журнала звонков", true, false)
-        "android.permission.BODY_SENSORS" -> Triple("Доступ к датчикам тела (пульс и т.д.)", true, false)
-        "android.permission.ACTIVITY_RECOGNITION" -> Triple("Распознавание физической активности", true, false)
-        "android.permission.READ_EXTERNAL_STORAGE" -> Triple("Чтение файлов во внешнем хранилище", true, false)
-        "android.permission.WRITE_EXTERNAL_STORAGE" -> Triple("Запись файлов во внешнее хранилище", true, false)
-        "android.permission.READ_MEDIA_IMAGES" -> Triple("Чтение фото и изображений", true, false)
-        "android.permission.READ_MEDIA_VIDEO" -> Triple("Чтение видео", true, false)
-        "android.permission.READ_MEDIA_AUDIO" -> Triple("Чтение аудио", true, false)
-        "android.permission.BLUETOOTH_CONNECT" -> Triple("Подключение к Bluetooth-устройствам", true, false)
-        "android.permission.NEARBY_WIFI_DEVICES" -> Triple("Поиск Wi-Fi устройств рядом", true, false)
-        "android.permission.POST_NOTIFICATIONS" -> Triple("Показ уведомлений", true, false)
-        "android.permission.SCHEDULE_EXACT_ALARM" -> Triple("Точные будильники", true, false)
-        "android.permission.USE_FULL_SCREEN_INTENT" -> Triple("Полноэкранные уведомления", true, false)
-        "android.permission.REQUEST_INSTALL_PACKAGES" -> Triple("Запрос установки пакетов (OTA-обновления)", true, false)
-        "android.permission.SYSTEM_ALERT_WINDOW" -> Triple("Поверх других окон", true, false)
-        "android.permission.BIND_ACCESSIBILITY_SERVICE" -> Triple("Сервис доступности (может читать экран)", true, false)
-        "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" -> Triple("Доступ к уведомлениям", true, false)
-        "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" -> Triple("Отключение оптимизации батареи", true, false)
-        "android.permission.PACKAGE_USAGE_STATS" -> Triple("Статистика использования приложений", true, false)
-        "android.permission.GET_TASKS" -> Triple("Список запущенных задач", true, false)
-        else -> Triple("Системное разрешение", false, false)
+    val simple = short.substringAfterLast(".")
+
+    val (desc, dangerous) = DESCRIPTIONS[simple] ?: ("Системное разрешение" to false)
+    val isQuery = simple == "QUERY_ALL_PACKAGES"
+
+    val kind: PermissionKind
+    val appOp: String?
+    val settingsAction: String?
+    when {
+        // QUERY_ALL_PACKAGES — единственное разрешение, которое даёт доступ
+        // к списку всех пакетов именно по факту объявления в манифесте.
+        // Ни pm revoke, ни AppOps-режим на это не влияют (проверено по AOSP:
+        // AppsFilterUtils.requestsQueryAllPackages() смотрит только манифест).
+        simple == "QUERY_ALL_PACKAGES" -> {
+            kind = PermissionKind.MANIFEST
+            appOp = null
+            settingsAction = SPECIAL_ACCESS_ACTIONS[simple]
+        }
+        simple in RUNTIME_PERMISSIONS -> {
+            kind = PermissionKind.RUNTIME
+            appOp = APP_OP_PERMISSIONS[simple]
+            settingsAction = SPECIAL_ACCESS_ACTIONS[simple]
+        }
+        simple == "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" -> {
+            kind = PermissionKind.BATTERY
+            appOp = null
+            settingsAction = SPECIAL_ACCESS_ACTIONS[simple]
+        }
+        APP_OP_PERMISSIONS.containsKey(simple) -> {
+            kind = PermissionKind.APP_OP
+            appOp = APP_OP_PERMISSIONS[simple]
+            settingsAction = SPECIAL_ACCESS_ACTIONS[simple]
+        }
+        SPECIAL_ACCESS_ACTIONS.containsKey(simple) -> {
+            kind = PermissionKind.SPECIAL_ACCESS
+            appOp = null
+            settingsAction = SPECIAL_ACCESS_ACTIONS[simple]
+        }
+        else -> {
+            kind = PermissionKind.NORMAL
+            appOp = null
+            settingsAction = null
+        }
     }
-    return PermissionDetail(permission, short, desc, dangerous, isQuery)
+
+    return PermissionDetail(
+        permission, short, desc, dangerous, isQuery, kind, appOp, settingsAction
+    )
 }
 
 fun riskForApp(app: InstalledApp): RiskLevel {
