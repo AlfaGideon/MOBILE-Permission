@@ -3,6 +3,7 @@ package com.mobilepermission.app.utils
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import com.mobilepermission.app.data.AppPermission
 import com.mobilepermission.app.data.InstalledApp
 
 /**
@@ -30,6 +31,14 @@ object AppScanner {
             try {
                 val pkgInfo = pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS)
                 val permissions = pkgInfo.requestedPermissions?.toList() ?: emptyList()
+                val flags = pkgInfo.requestedPermissionsFlags ?: IntArray(0)
+                val granted = mutableSetOf<String>()
+                val denied = mutableSetOf<String>()
+                permissions.forEachIndexed { index, perm ->
+                    val flag = flags.getOrElse(index) { 0 }
+                    // PackageInfo.REQUESTED_PERMISSION_GRANTED == 1
+                    if (flag and 1 == 1) granted.add(perm) else denied.add(perm)
+                }
                 val hasQuery = permissions.contains(QUERY_ALL_PACKAGES)
                 val appName = try {
                     pm.getApplicationLabel(info).toString()
@@ -49,7 +58,9 @@ object AppScanner {
                         permissions = permissions,
                         hasQueryAllPackages = hasQuery,
                         isSystemApp = isSystem,
-                        isEnabled = isEnabled
+                        isEnabled = isEnabled,
+                        grantedPermissions = granted,
+                        deniedPermissions = denied
                     )
                 )
             } catch (e: Exception) {
@@ -79,6 +90,28 @@ object AppScanner {
 
     fun findQueryAllPackagesApps(apps: List<InstalledApp>): List<InstalledApp> =
         apps.filter { it.hasQueryAllPackages }
+
+    /**
+     * Плоский список всех пар «приложение — разрешение».
+     * Позволяет управлять каждым разрешением по отдельности.
+     */
+    fun collectAllPermissions(apps: List<InstalledApp>): List<AppPermission> {
+        val result = mutableListOf<AppPermission>()
+        for (app in apps) {
+            for (perm in app.permissions) {
+                result.add(
+                    AppPermission(
+                        packageName = app.packageName,
+                        appName = app.appName,
+                        permission = perm,
+                        granted = app.isGranted(perm),
+                        isSystemApp = app.isSystemApp
+                    )
+                )
+            }
+        }
+        return result
+    }
 
     /** Приложения, запрашивающие потенциально опасные разрешения. */
     fun findSensitiveApps(apps: List<InstalledApp>): List<InstalledApp> {

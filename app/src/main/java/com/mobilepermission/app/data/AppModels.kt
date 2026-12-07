@@ -10,7 +10,22 @@ data class InstalledApp(
     val permissions: List<String>,
     val hasQueryAllPackages: Boolean,
     val isSystemApp: Boolean,
-    val isEnabled: Boolean
+    val isEnabled: Boolean,
+    /** Разрешения, которые реально выданы этому приложению. */
+    val grantedPermissions: Set<String> = emptySet(),
+    /** Разрешения, запрошенные, но не выданные. */
+    val deniedPermissions: Set<String> = emptySet()
+) {
+    fun isGranted(permission: String): Boolean = permission in grantedPermissions
+}
+
+/** Одна строка глобального списка разрешений: приложение + конкретный параметр. */
+data class AppPermission(
+    val packageName: String,
+    val appName: String,
+    val permission: String,
+    val granted: Boolean,
+    val isSystemApp: Boolean
 )
 
 data class PermissionDetail(

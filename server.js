@@ -47,7 +47,7 @@ const DOCS_DIR = path.join(__dirname, "docs");
 const DIST_DIR = path.join(__dirname, "dist");
 const APK_DIR = path.join(__dirname, "apk");
 const CACHE_DIR = path.join(__dirname, ".cache");
-const APP_VERSION = "1.0.1";
+const APP_VERSION = "1.1.0";
 const APK_BRANCH = process.env.APK_BRANCH || "apk-dist";
 
 const MIME = {
