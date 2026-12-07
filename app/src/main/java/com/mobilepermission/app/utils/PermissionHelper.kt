@@ -109,8 +109,21 @@ object PermissionHelper {
      * открывает системные настройки.
      */
     fun tryRevokeViaRoot(packageName: String, permission: String = QUERY_ALL_PACKAGES): Boolean {
+        return runPmCommand("revoke", packageName, permission)
+    }
+
+    /**
+     * Попытка выдать (включить) разрешение через root.
+     * Без root Android также запрещает сторонним приложениям выдавать
+     * разрешения другим приложениям — метод вернёт false.
+     */
+    fun tryGrantViaRoot(packageName: String, permission: String = QUERY_ALL_PACKAGES): Boolean {
+        return runPmCommand("grant", packageName, permission)
+    }
+
+    private fun runPmCommand(action: String, packageName: String, permission: String): Boolean {
         return try {
-            val process = Runtime.getRuntime().exec(arrayOf("su", "-c", "pm revoke $packageName $permission"))
+            val process = Runtime.getRuntime().exec(arrayOf("su", "-c", "pm $action $packageName $permission"))
             process.waitFor()
             process.exitValue() == 0
         } catch (e: Exception) {
@@ -121,6 +134,10 @@ object PermissionHelper {
     /** ADB-команда для отзыва разрешения — копируется в буфер обмена. */
     fun adbRevokeCommand(packageName: String, permission: String = QUERY_ALL_PACKAGES): String =
         "adb shell pm revoke $packageName $permission"
+
+    /** ADB-команда для выдачи разрешения — копируется в буфер обмена. */
+    fun adbGrantCommand(packageName: String, permission: String = QUERY_ALL_PACKAGES): String =
+        "adb shell pm grant $packageName $permission"
 
     fun copyToClipboard(context: Context, label: String, text: String) {
         try {

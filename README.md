@@ -10,16 +10,16 @@
 
 Готовый APK лежит прямо в репозитории — кликните по ссылке, файл скачается автоматически:
 
-**[⬇️ Скачать MOBILE Permission v1.0.0 (APK, 10.6 МБ)](https://github.com/AlfaGideon/MOBILE-Permission/raw/main/apk/MOBILE-Permission-v1.0.0.apk)**
+**[⬇️ Скачать MOBILE Permission v1.0.1 (APK)](https://github.com/AlfaGideon/MOBILE-Permission/raw/main/apk/MOBILE-Permission-v1.0.1.apk)**
 
 ```
-https://github.com/AlfaGideon/MOBILE-Permission/raw/main/apk/MOBILE-Permission-v1.0.0.apk
+https://github.com/AlfaGideon/MOBILE-Permission/raw/main/apk/MOBILE-Permission-v1.0.1.apk
 ```
 
 Также доступны:
 
-- **Релиз на GitHub:** https://github.com/AlfaGideon/MOBILE-Permission/releases/download/v1.0.0/app-release.apk
-- **ПК-панель:** http://8080-ibgj2w0z8j0rx9jh8m31d.e2b.app — кнопка «Скачать APK» отдаёт файл через сервер
+- **Релиз на GitHub:** https://github.com/AlfaGideon/MOBILE-Permission/releases/download/v1.0.1/app-release.apk
+- **ПК-панель:** https://8080-ibgj2w0z8j0rx9jh8m31d.e2b.app — кнопка «Скачать APK» отдаёт файл через сервер
 
 APK подписан релизным ключом, поэтому все следующие версии обновляются поверх него по воздуху.
 
