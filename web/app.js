@@ -59,6 +59,18 @@ async function loadReleases() {
     $("appVersion").textContent = cur;
     if (data.buildCommit) $("buildInfo").textContent = "Сборка: " + data.buildCommit.slice(0, 7);
 
+    // Прямая ссылка на APK в репозитории
+    try {
+      const info = await (await fetch("/api/apk")).json();
+      if (info.filename) {
+        const link = $("repoLink");
+        link.href = "https://github.com/AlfaGideon/MOBILE-Permission/raw/main/apk/" + info.filename;
+        link.textContent = "apk/" + info.filename;
+      }
+    } catch (e) {
+      /* ссылка необязательна */
+    }
+
     if (!data.latest) {
       setBadge("OTA: релизов нет", "neutral");
     } else if (data.hasUpdate) {

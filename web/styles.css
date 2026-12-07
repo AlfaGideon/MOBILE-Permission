@@ -59,6 +59,11 @@ main { max-width: 1180px; margin: 0 auto; padding: 28px 24px 60px; display: grid
 .hero p { color: #c6d2ea; margin: 0 0 14px; }
 .hero-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .hint { font-size: 13px; color: var(--muted); margin: 0; }
+.mono-link {
+  color: var(--accent-2); text-decoration: none; border-bottom: 1px dashed var(--accent-2);
+  font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace; font-size: 12.5px;
+}
+.mono-link:hover { color: var(--accent); border-bottom-color: var(--accent); }
 .hero-art { display: grid; gap: 14px; justify-items: center; }
 .shield {
   font-size: 64px; width: 130px; height: 130px; border-radius: 34px; display: grid; place-items: center;

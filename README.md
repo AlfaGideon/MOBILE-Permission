@@ -6,6 +6,23 @@
 установленных программ, по которому банковские приложения распознают root, VPN, эмуляторы
 и средства обхода защиты — и ограничивают свою работу.
 
+## 📥 Скачать APK
+
+Готовый APK лежит прямо в репозитории — кликните по ссылке, файл скачается автоматически:
+
+**[⬇️ Скачать MOBILE Permission v1.0.0 (APK, 10.6 МБ)](https://github.com/AlfaGideon/MOBILE-Permission/raw/main/apk/MOBILE-Permission-v1.0.0.apk)**
+
+```
+https://github.com/AlfaGideon/MOBILE-Permission/raw/main/apk/MOBILE-Permission-v1.0.0.apk
+```
+
+Также доступны:
+
+- **Релиз на GitHub:** https://github.com/AlfaGideon/MOBILE-Permission/releases/download/v1.0.0/app-release.apk
+- **ПК-панель:** http://8080-ibgj2w0z8j0rx9jh8m31d.e2b.app — кнопка «Скачать APK» отдаёт файл через сервер
+
+APK подписан релизным ключом, поэтому все следующие версии обновляются поверх него по воздуху.
+
 ## Возможности
 
 - 📋 Полный список установленных приложений с иконками, версией и запрошенными разрешениями.
