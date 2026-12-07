@@ -1,6 +1,7 @@
 package com.mobilepermission.app.ui
 
 import android.graphics.drawable.Drawable
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -171,10 +172,11 @@ fun MainScreen() {
                             onOpenDetails = { PermissionHelper.openAppDetails(context, selectedApp!!.packageName) },
                             onPermissionAction = { permission, grant ->
                                 val pkg = selectedApp!!.packageName
+                                val isRuntime = selectedApp!!.isRuntime(permission)
                                 val command = if (grant) {
-                                    PermissionHelper.grantCommand(pkg, permission)
+                                    PermissionHelper.grantCommand(pkg, permission, isRuntime)
                                 } else {
-                                    PermissionHelper.revokeCommand(pkg, permission)
+                                    PermissionHelper.revokeCommand(pkg, permission, isRuntime)
                                 }
                                 if (command == null) {
                                     // Отозвать нельзя — ведём на экран, где есть переключатель
@@ -182,8 +184,9 @@ fun MainScreen() {
                                 } else {
                                     scope.launch {
                                         val result = CommandRunner.run(context, command)
-                                        actionResult =
-                                            "${if (grant) "Выдано" else "Отозвано"} (${result.source}):\n${result.output}"
+                                        val title = "${if (grant) "Выдано" else "Отозвано"} (${result.source})"
+                                        actionResult = "$title:\n${result.output}"
+                                        Toast.makeText(context, title, Toast.LENGTH_SHORT).show()
                                         apps = AppScanner.scanInstalledApps(context)
                                         selectedApp = apps.firstOrNull { it.packageName == pkg }
                                     }
@@ -191,7 +194,9 @@ fun MainScreen() {
                             },
                             onInspectPermission = { permission ->
                                 val pkg = selectedApp!!.packageName
-                                val command = PermissionHelper.inspectCommand(pkg, permission)
+                                val command = PermissionHelper.inspectCommand(
+                                    pkg, permission, selectedApp!!.isRuntime(permission)
+                                )
                                 scope.launch {
                                     val result = CommandRunner.run(context, command)
                                     actionResult = "Проверка (${result.source}):\n${result.output}"
@@ -203,7 +208,9 @@ fun MainScreen() {
                                 PermissionHelper.copyToClipboard(
                                     context,
                                     "ADB",
-                                    PermissionHelper.adbCommandFor(pkg, permission, granted)
+                                    PermissionHelper.adbCommandFor(
+                                        pkg, permission, granted, selectedApp!!.isRuntime(permission)
+                                    )
                                 )
                             },
                             onOpenPermissionSettings = { permission ->
@@ -222,35 +229,36 @@ fun MainScreen() {
                 1 -> QueryAllPackagesScreen(apps = apps, onAppClick = { selectedApp = it; selectedTab = 0 })
                 2 -> AllPermissionsScreen(
                     permissions = remember(apps) { AppScanner.collectAllPermissions(apps) },
-                    onAction = { packageName, permission, grant ->
+                    onAction = { packageName, permission, grant, isRuntime ->
                         val command = if (grant) {
-                            PermissionHelper.grantCommand(packageName, permission)
+                            PermissionHelper.grantCommand(packageName, permission, isRuntime)
                         } else {
-                            PermissionHelper.revokeCommand(packageName, permission)
+                            PermissionHelper.revokeCommand(packageName, permission, isRuntime)
                         }
                         if (command == null) {
                             PermissionHelper.openPermissionSettings(context, packageName, permission)
                         } else {
                             scope.launch {
                                 val result = CommandRunner.run(context, command)
-                                actionResult =
-                                    "${if (grant) "Выдано" else "Отозвано"} (${result.source}):\n${result.output}"
+                                val title = "${if (grant) "Выдано" else "Отозвано"} (${result.source})"
+                                actionResult = "$title:\n${result.output}"
+                                Toast.makeText(context, title, Toast.LENGTH_SHORT).show()
                                 apps = AppScanner.scanInstalledApps(context)
                             }
                         }
                     },
-                    onInspect = { packageName, permission ->
-                        val command = PermissionHelper.inspectCommand(packageName, permission)
+                    onInspect = { packageName, permission, isRuntime ->
+                        val command = PermissionHelper.inspectCommand(packageName, permission, isRuntime)
                         scope.launch {
                             val result = CommandRunner.run(context, command)
                             actionResult = "Проверка (${result.source}):\n${result.output}"
                         }
                     },
-                    onCopyAdb = { packageName, permission, granted ->
+                    onCopyAdb = { packageName, permission, granted, isRuntime ->
                         PermissionHelper.copyToClipboard(
                             context,
                             "ADB",
-                            PermissionHelper.adbCommandFor(packageName, permission, granted)
+                            PermissionHelper.adbCommandFor(packageName, permission, granted, isRuntime)
                         )
                     },
                     onOpenApp = { packageName ->
@@ -522,6 +530,7 @@ fun AppDetailScreen(
             PermissionCard(
                 permission = perm,
                 granted = app.isGranted(perm),
+                isRuntime = app.isRuntime(perm),
                 onRevoke = { onPermissionAction(perm, false) },
                 onGrant = { onPermissionAction(perm, true) },
                 onInspect = { onInspectPermission(perm) },
@@ -540,13 +549,14 @@ fun AppDetailScreen(
 fun PermissionCard(
     permission: String,
     granted: Boolean,
+    isRuntime: Boolean = false,
     onRevoke: () -> Unit,
     onGrant: () -> Unit,
     onInspect: (() -> Unit)? = null,
     onCopyAdb: () -> Unit,
     onOpenSettings: (() -> Unit)? = null
 ) {
-    val detail = describePermission(permission)
+    val detail = describePermission(permission, isRuntime)
     val kind = detail.kind
     val canAct = kind.supportsShellCommand
 

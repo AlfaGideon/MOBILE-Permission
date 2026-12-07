@@ -3,6 +3,7 @@ package com.mobilepermission.app.utils
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.pm.PermissionInfo
 import com.mobilepermission.app.data.AppPermission
 import com.mobilepermission.app.data.InstalledApp
 
@@ -40,6 +41,7 @@ object AppScanner {
                     if (flag and 1 == 1) granted.add(perm) else denied.add(perm)
                 }
                 val hasQuery = permissions.contains(QUERY_ALL_PACKAGES)
+                val runtimePermissions = permissions.filter { isRuntimePermission(pm, it) }.toSet()
                 val appName = try {
                     pm.getApplicationLabel(info).toString()
                 } catch (e: Exception) {
@@ -60,7 +62,8 @@ object AppScanner {
                         isSystemApp = isSystem,
                         isEnabled = isEnabled,
                         grantedPermissions = granted,
-                        deniedPermissions = denied
+                        deniedPermissions = denied,
+                        runtimePermissions = runtimePermissions
                     )
                 )
             } catch (e: Exception) {
@@ -74,6 +77,32 @@ object AppScanner {
                 .thenBy { it.appName.lowercase() }
         )
     }
+
+    /**
+     * Разрешение уровня DANGEROUS — это и есть «опасные» разрешения, которые
+     * выдаются по согласию пользователя и отзываются через `pm revoke`.
+     *
+     * Определяем динамически по protectionLevel: жёсткий список в коде быстро
+     * устаревает (новые версии Android добавляют разрешения), а protectionLevel —
+     * единственный источник правды. Базовый уровень занимает младшие 4 бита.
+     */
+    private fun isRuntimePermission(pm: PackageManager, permission: String): Boolean {
+        RUNTIME_CACHE[permission]?.let { return it }
+        val result = try {
+            val info = pm.getPermissionInfo(permission, 0)
+            (info.protectionLevel and PROTECTION_BASE_MASK) == PermissionInfo.PROTECTION_DANGEROUS
+        } catch (e: Exception) {
+            false
+        }
+        RUNTIME_CACHE[permission] = result
+        return result
+    }
+
+    /** Кэш: уникальных разрешений у всех приложений всего несколько десятков. */
+    private val RUNTIME_CACHE = mutableMapOf<String, Boolean>()
+
+    /** Младшие 4 бита protectionLevel — это базовый уровень защиты. */
+    private const val PROTECTION_BASE_MASK = 0xF
 
     private fun isPackageEnabled(pm: PackageManager, pkg: String): Boolean {
         return try {
@@ -105,7 +134,8 @@ object AppScanner {
                         appName = app.appName,
                         permission = perm,
                         granted = app.isGranted(perm),
-                        isSystemApp = app.isSystemApp
+                        isSystemApp = app.isSystemApp,
+                        isRuntime = app.isRuntime(perm)
                     )
                 )
             }
