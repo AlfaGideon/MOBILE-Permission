@@ -144,10 +144,13 @@ async function fetchFromBranch(branch) {
   const tree = JSON.parse(
     (await fetchJson(`https://api.github.com/repos/${REPO}/git/trees/${encodeURIComponent(branch)}?recursive=1`)).toString("utf8")
   );
-  const entry = (tree.tree || []).find(
-    (t) => t.type === "blob" && /\.apk$/i.test(t.path || "")
-  );
-  if (!entry) return null;
+  const apks = (tree.tree || []).filter((t) => t.type === "blob" && /\.apk$/i.test(t.path || ""));
+  if (!apks.length) return null;
+  // Приоритет: release-сборка, затем debug
+  const entry =
+    apks.find((t) => /release/i.test(t.path)) ||
+    apks.find((t) => /debug/i.test(t.path)) ||
+    apks[0];
 
   const blob = JSON.parse(
     (await fetchJson(`https://api.github.com/repos/${REPO}/git/blobs/${entry.sha}`)).toString("utf8")
