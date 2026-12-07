@@ -330,3 +330,81 @@ jobs:
             echo ""
             echo "Обновлено: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-apk-to-repo:
+    name: 📤 Публикация APK в репозиторий
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+
+    steps:
+      - name: 📥 Checkout ветки main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: 📦 Скачивание собранного APK
+        uses: actions/download-artifact@v4
+        with:
+          name: MOBILE-Permission-APK-${{ github.sha }}
+          path: built
+
+      - name: 🗂 Копирование APK в папку apk/
+        id: apk
+        run: |
+          set -e
+          mkdir -p apk
+          RELEASE_APK=$(find built -name "*release*.apk" | head -1)
+          if [ -z "$RELEASE_APK" ]; then
+            RELEASE_APK=$(find built -name "*.apk" | head -1)
+          fi
+          if [ -z "$RELEASE_APK" ]; then
+            echo "❌ APK не найден среди артефактов" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -1)
+          TARGET="apk/MOBILE-Permission-v${VERSION}.apk"
+          cp "$RELEASE_APK" "$TARGET"
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+          echo "sha=$(sha256sum "$TARGET" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "size=$(stat -c%s "$TARGET")" >> "$GITHUB_OUTPUT"
+
+      - name: ⬆️ Коммит и отправка APK в main
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apk/
+          if git diff --staged --quiet; then
+            echo "APK не изменился — коммит не требуется" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git commit -m "📦 APK ${{ steps.apk.outputs.target }} [skip ci]"
+          for i in 1 2 3 4 5; do
+            if git push origin main; then
+              echo "✅ APK отправлен в main" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "push не удался, повтор $i"
+            git pull --rebase origin main
+          done
+          echo "❌ Не удалось отправить APK в main" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: 📋 Итог публикации
+        if: always()
+        run: |
+          {
+            echo ""
+            echo "### 📤 APK опубликован в репозитории"
+            echo ""
+            echo "- Файл: \`${{ steps.apk.outputs.target }}\`"
+            echo "- Размер: ${{ steps.apk.outputs.size }} байт"
+            echo "- SHA-256: \`${{ steps.apk.outputs.sha }}\`"
+            echo "- Ссылка: https://github.com/${{ github.repository }}/raw/main/${{ steps.apk.outputs.target }}"
+          } >> "$GITHUB_STEP_SUMMARY"
