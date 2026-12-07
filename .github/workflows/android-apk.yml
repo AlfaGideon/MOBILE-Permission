@@ -17,6 +17,7 @@ permissions:
   contents: write
   actions: read
   issues: write
+  pull-requests: write
 
 concurrency:
   group: apk-${{ github.ref }}
@@ -191,14 +192,6 @@ jobs:
             exit 1
           fi
 
-      - name: 📤 Загрузка APK как артефакт Actions
-        uses: actions/upload-artifact@v4
-        with:
-          name: MOBILE-Permission-APK-${{ github.sha }}
-          path: dist/*.apk
-          if-no-files-found: error
-          retention-days: 30
-
       - name: 🗂 Публикация APK в ветку apk-dist
         run: |
           set -e
@@ -219,6 +212,37 @@ jobs:
             echo ""
             echo "APK опубликован в ветку \`apk-dist\` — ПК-панель забирает его через GitHub API."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 🗂 Публикация APK в репозиторий
+        run: |
+          set -e
+          VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -1)
+          RELEASE_APK=$(find dist -name "*release*.apk" | head -1)
+          if [ -z "$RELEASE_APK" ]; then
+            echo "⚠️ Release APK не найден" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          mkdir -p apk
+          TARGET="apk/MOBILE-Permission-v${VERSION}.apk"
+          cp "$RELEASE_APK" "$TARGET"
+          {
+            echo "### 🗂 APK в репозитории"
+            echo ""
+            echo "- Файл: \`$TARGET\`"
+            echo "- Размер: $(du -h "$TARGET" | cut -f1)"
+            echo "- SHA-256: \`$(sha256sum "$TARGET" | cut -d' ' -f1)\`"
+            echo "- Прямая ссылка: \`https://github.com/${{ github.repository }}/raw/main/$TARGET\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 📤 Загрузка APK как артефакт Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: MOBILE-Permission-APK-${{ github.sha }}
+          path: |
+            dist/*.apk
+            apk/*.apk
+          if-no-files-found: error
+          retention-days: 30
 
       - name: 🚀 Публикация релиза (OTA)
         if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''

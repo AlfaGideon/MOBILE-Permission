@@ -18,6 +18,9 @@ app/build/
 *.keystore
 !keystore/release.keystore
 
+# Готовые APK хранятся в репозитории — их нужно отдавать по прямой ссылке
+!apk/*.apk
+
 # Node
 node_modules/
 /web/dist/

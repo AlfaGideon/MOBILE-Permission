@@ -45,6 +45,7 @@ const REPO = process.env.GITHUB_REPO || "AlfaGideon/MOBILE-Permission";
 const WEB_DIR = path.join(__dirname, "web");
 const DOCS_DIR = path.join(__dirname, "docs");
 const DIST_DIR = path.join(__dirname, "dist");
+const APK_DIR = path.join(__dirname, "apk");
 const CACHE_DIR = path.join(__dirname, ".cache");
 const APP_VERSION = "1.0.0";
 const APK_BRANCH = process.env.APK_BRANCH || "apk-dist";
@@ -66,9 +67,10 @@ let apkCache = { at: 0, file: null, name: null };
 
 /**
  * Ищет APK для раздачи. Порядок источников:
- *   1) локальная папка dist/ — если сборка выполнялась на этой же машине;
- *   2) релиз GitHub Releases — основной канал OTA;
- *   3) ветка apk-dist через GitHub API — запасной канал, работает даже там,
+ *   1) папка apk/ в репозитории — APK хранится в репозитории (основной путь);
+ *   2) локальная папка dist/ — если сборка выполнялась на этой же машине;
+ *   3) релиз GitHub Releases — канал OTA;
+ *   4) ветка apk-dist через GitHub API — запасной канал, работает даже там,
  *      где CDN релизов недоступен.
  */
 async function resolveApk() {
@@ -76,7 +78,23 @@ async function resolveApk() {
     return { file: apkCache.file, name: apkCache.name, size: fs.statSync(apkCache.file).size, source: "cache" };
   }
 
-  // 1) локальная сборка
+  // 1) APK, хранящийся в репозитории
+  try {
+    if (fs.existsSync(APK_DIR)) {
+      const files = fs.readdirSync(APK_DIR).filter((f) => f.endsWith(".apk"));
+      if (files.length) {
+        // Сначала самый новый по имени (v1.10.0 > v1.9.0), затем любой
+        files.sort((a, b) => versionOf(b) - versionOf(a) || a.localeCompare(b));
+        const file = path.join(APK_DIR, files[0]);
+        apkCache = { at: Date.now(), file, name: path.basename(file) };
+        return { file, name: path.basename(file), size: fs.statSync(file).size, source: "repo" };
+      }
+    }
+  } catch (e) {
+    /* игнорируем */
+  }
+
+  // 2) локальная сборка
   try {
     if (fs.existsSync(DIST_DIR)) {
       const local = fs.readdirSync(DIST_DIR).filter((f) => f.endsWith(".apk"));
@@ -90,7 +108,7 @@ async function resolveApk() {
     /* игнорируем */
   }
 
-  // 2) релиз GitHub
+  // 3) релиз GitHub
   try {
     const data = await getReleases();
     if (data.latest && data.latest.apkUrl) {
@@ -105,7 +123,7 @@ async function resolveApk() {
     console.warn("[apk] релиз недоступен:", e.message);
   }
 
-  // 3) ветка apk-dist через GitHub API
+  // 4) ветка apk-dist через GitHub API
   try {
     const file = await fetchFromBranch(APK_BRANCH);
     if (file) {
@@ -118,6 +136,13 @@ async function resolveApk() {
   }
 
   return null;
+}
+
+/** Извлекает числовую версию из имени файла вида MOBILE-Permission-v1.2.3.apk. */
+function versionOf(name) {
+  const m = String(name).match(/(\d+)\.(\d+)\.(\d+)/);
+  if (!m) return 0;
+  return Number(m[1]) * 1000000 + Number(m[2]) * 1000 + Number(m[3]);
 }
 
 /** Скачивает файл и кладёт в локальный кеш. */
