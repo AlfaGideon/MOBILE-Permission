@@ -76,7 +76,9 @@ def main() -> int:
         key=key,
         cert=cert,
         cas=None,
-        encryption_algorithm=serialization.NoEncryption(),
+        encryption_algorithm=serialization.BestAvailableEncryption(
+            args.storepass.encode("utf-8")
+        ),
     )
 
     with open(args.out, "wb") as fh:
@@ -86,8 +88,10 @@ def main() -> int:
     fingerprint = cert.fingerprint(hashes.SHA256()).hex()
     print(f"✅ Keystore создан: {args.out}")
     print(f"   alias:   {args.alias}")
+    print(f"   пароль:  {args.storepass}")
     print(f"   SHA-256: {fingerprint}")
     print(f"   срок:    до {cert.not_valid_after_utc.date()}")
+    print("   Проверка: keytool -list -v -keystore <файл> -storepass <пароль> -alias <alias>")
     return 0
 
 

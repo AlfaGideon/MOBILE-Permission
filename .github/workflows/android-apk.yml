@@ -120,10 +120,20 @@ jobs:
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
           if [ -f "$KEYSTORE_PATH" ]; then
-            keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" 2>/dev/null \
-              | grep -E "Alias name|Valid from|SHA256" | head -10 >> "$GITHUB_STEP_SUMMARY" || true
-            echo "" >> "$GITHUB_STEP_SUMMARY"
-            echo "✅ Ключ \`$KEY_ALIAS\` найден — APK подписывается стабильным ключом (нужно для OTA-обновлений)." >> "$GITHUB_STEP_SUMMARY"
+            if keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" > /tmp/keystore.txt 2>&1; then
+              grep -E "Alias name|Valid from|SHA256" /tmp/keystore.txt | head -10 >> "$GITHUB_STEP_SUMMARY" || true
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+              echo "✅ Ключ \`$KEY_ALIAS\` найден — APK подписывается стабильным ключом (нужно для OTA-обновлений)." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "⚠️ keytool не смог прочитать keystore — пересоздаём его средствами JDK." >> "$GITHUB_STEP_SUMMARY"
+              keytool -genkeypair -v \
+                -keystore "$KEYSTORE_PATH" \
+                -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" \
+                -alias "$KEY_ALIAS" -keyalg RSA -keysize 4096 -validity 10950 \
+                -dname "CN=MOBILE Permission Release, OU=Release, O=MOBILE Permission, C=RU" >> "$GITHUB_STEP_SUMMARY" 2>&1
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+              echo "✅ Keystore пересоздан через keytool." >> "$GITHUB_STEP_SUMMARY"
+            fi
           else
             echo "⚠️ Ключ подписи не найден — сборка будет с debug-подписью. OTA-обновление не установится поверх релизной версии." >> "$GITHUB_STEP_SUMMARY"
           fi
