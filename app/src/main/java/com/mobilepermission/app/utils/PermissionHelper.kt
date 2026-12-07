@@ -13,12 +13,19 @@ object PermissionHelper {
 
     const val QUERY_ALL_PACKAGES = "android.permission.QUERY_ALL_PACKAGES"
 
+    /**
+     * Экран «Разрешения» конкретного приложения.
+     * Константа Settings.ACTION_APP_PERMISSIONS_SETTINGS скрыта (@SystemApi),
+     * поэтому используем её строковое значение.
+     */
+    private const val ACTION_APP_PERMISSIONS_SETTINGS = "android.settings.APP_PERMISSIONS_SETTINGS"
+
     /** Экран «Разрешения» конкретного приложения (Android 10+). */
     fun openAppPermissions(context: Context, packageName: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
                 context.startActivity(
-                    Intent(Settings.ACTION_APP_PERMISSIONS_SETTINGS).apply {
+                    Intent(ACTION_APP_PERMISSIONS_SETTINGS).apply {
                         data = Uri.parse("package:$packageName")
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }

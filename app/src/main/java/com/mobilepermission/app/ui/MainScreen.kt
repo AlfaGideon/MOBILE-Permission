@@ -226,10 +226,18 @@ fun AppListScreen(apps: List<InstalledApp>, onAppClick: (InstalledApp) -> Unit) 
 
 @Composable
 fun AppIcon(icon: Drawable) {
-    try {
-        val bitmap = icon.toBitmap()
-        Image(bitmap = bitmap.asImageBitmap(), contentDescription = null, modifier = Modifier.size(40.dp))
-    } catch (e: Exception) {
+    // Растеризация выполняется вне composable-вызова: try/catch вокруг
+    // вызова composable-функции запрещён компилятором Compose.
+    val bitmap = remember(icon) {
+        try {
+            icon.toBitmap().asImageBitmap()
+        } catch (e: Exception) {
+            null
+        }
+    }
+    if (bitmap != null) {
+        Image(bitmap = bitmap, contentDescription = null, modifier = Modifier.size(40.dp))
+    } else {
         Icon(Icons.Default.Apps, contentDescription = null)
     }
 }
