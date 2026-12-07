@@ -1,9 +1,11 @@
 package com.mobilepermission.app.updater
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.google.gson.Gson
 import com.google.gson.JsonObject
@@ -28,6 +30,8 @@ object UpdateManager {
         "https://api.github.com/repos/AlfaGideon/MOBILE-Permission/releases/latest"
     private const val RELEASES_PAGE_URL =
         "https://github.com/AlfaGideon/MOBILE-Permission/releases"
+
+    private const val APK_MIME = "application/vnd.android.package-archive"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -118,26 +122,84 @@ object UpdateManager {
             }
         }
 
-    fun installApk(context: Context, apkFile: File) {
-        try {
-            val uri: Uri = FileProvider.getUriForFile(
+    /**
+     * Результат запуска установки.
+     * @param ok установщик системы был открыт
+     * @param message что произошло — показывается пользователю
+     */
+    data class InstallResult(val ok: Boolean, val message: String)
+
+    /**
+     * Открывает системный установщик на скачанном APK.
+     *
+     * Раньше здесь был fallback на страницу GitHub: при любой ошибке
+     * пользователя выбрасывало в браузер, и установка «не происходила».
+     * Теперь ошибку показываем в приложении и пробуем несколько способов
+     * открыть установщик, но в браузер не уходим.
+     */
+    fun installApk(context: Context, apkFile: File): InstallResult {
+        if (!apkFile.exists() || apkFile.length() == 0L) {
+            return InstallResult(false, "Файл не найден или пуст: ${apkFile.absolutePath}")
+        }
+        // Без разрешения «Установка неизвестных приложений» система
+        // установщик не покажет — сразу ведём в нужный экран настроек.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            try {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                        data = Uri.parse("package:${context.packageName}")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            } catch (e: Exception) {
+                // экран настроек недоступен — сообщим об этом в тексте
+            }
+            return InstallResult(
+                false,
+                "Нет разрешения «Установка неизвестных приложений». Включите его в открывшемся экране " +
+                    "и нажмите «Скачать и установить» ещё раз."
+            )
+        }
+
+        val uri: Uri = try {
+            FileProvider.getUriForFile(
                 context,
                 context.packageName + ".fileprovider",
                 apkFile
             )
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(intent)
         } catch (e: Exception) {
-            // fallback: открыть страницу релизов
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES_PAGE_URL)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
+            return InstallResult(false, "Не удалось подготовить файл для установки: ${e.message}")
         }
+
+        val attempts = listOf(
+            Intent(Intent.ACTION_VIEW),
+            Intent(Intent.ACTION_INSTALL_PACKAGE)
+        )
+
+        var lastError: String? = null
+        for (base in attempts) {
+            try {
+                val intent = Intent(base).apply {
+                    setDataAndType(uri, APK_MIME)
+                    // ClipData нужен, чтобы право на чтение файла передалось
+                    // установщику на всех версиях Android.
+                    clipData = ClipData.newRawUri("MOBILE Permission", uri)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(intent)
+                return InstallResult(true, "Открыт системный установщик")
+            } catch (e: Exception) {
+                lastError = e.message ?: e.javaClass.simpleName
+            }
+        }
+        return InstallResult(
+            false,
+            "Системный установщик не открылся: $lastError. " +
+                "Проверьте, что приложению разрешено «Установка неизвестных приложений»."
+        )
     }
 
     fun openReleasesPage(context: Context) {

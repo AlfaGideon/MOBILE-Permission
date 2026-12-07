@@ -92,8 +92,13 @@ fun MainScreen() {
                                         otaProgress = p
                                     }
                                     if (file != null) {
-                                        otaStatus = "Скачано. Открываю установку..."
-                                        UpdateManager.installApk(context, file)
+                                        val install = UpdateManager.installApk(context, file)
+                                        otaStatus = if (install.ok) {
+                                            "Скачано, открываю установщик..."
+                                        } else {
+                                            "Скачано, но установщик не открылся: ${install.message}"
+                                        }
+                                        actionResult = install.message
                                     } else {
                                         otaStatus = "Не удалось скачать. Откройте страницу релизов."
                                     }
@@ -335,8 +340,13 @@ fun MainScreen() {
                                 otaProgress = 0
                                 val file = UpdateManager.downloadApk(context, otaRelease!!.apkUrl!!) { p -> otaProgress = p }
                                 if (file != null) {
-                                    otaStatus = "Скачано. Открываю установку..."
-                                    UpdateManager.installApk(context, file)
+                                    val install = UpdateManager.installApk(context, file)
+                                    otaStatus = if (install.ok) {
+                                        "Скачано, открываю установщик..."
+                                    } else {
+                                        "Скачано, но установщик не открылся: ${install.message}"
+                                    }
+                                    actionResult = install.message
                                 } else {
                                     otaStatus = "Ошибка скачивания"
                                 }
