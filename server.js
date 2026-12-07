@@ -78,7 +78,18 @@ async function resolveApk() {
     return { file: apkCache.file, name: apkCache.name, size: fs.statSync(apkCache.file).size, source: "cache" };
   }
 
-  // 1) APK, хранящийся в репозитории
+  // 1) в ветке main может лежать более новая сборка — подтягиваем её
+  try {
+    const remote = await fetchNewestFromBranch("main");
+    if (remote) {
+      apkCache = { at: Date.now(), file: remote.file, name: remote.name };
+      return { file: remote.file, name: remote.name, size: fs.statSync(remote.file).size, source: "main" };
+    }
+  } catch (e) {
+    /* игнорируем */
+  }
+
+  // 2) APK, хранящийся в репозитории рядом с панелью
   try {
     if (fs.existsSync(APK_DIR)) {
       const files = fs.readdirSync(APK_DIR).filter((f) => f.endsWith(".apk"));
@@ -94,7 +105,7 @@ async function resolveApk() {
     /* игнорируем */
   }
 
-  // 2) локальная сборка
+  // 3) локальная сборка
   try {
     if (fs.existsSync(DIST_DIR)) {
       const local = fs.readdirSync(DIST_DIR).filter((f) => f.endsWith(".apk"));
@@ -108,7 +119,7 @@ async function resolveApk() {
     /* игнорируем */
   }
 
-  // 3) релиз GitHub
+  // 4) релиз GitHub
   try {
     const data = await getReleases();
     if (data.latest && data.latest.apkUrl) {
@@ -123,7 +134,7 @@ async function resolveApk() {
     console.warn("[apk] релиз недоступен:", e.message);
   }
 
-  // 4) ветка apk-dist через GitHub API
+  // 5) ветка apk-dist через GitHub API
   try {
     const file = await fetchFromBranch(APK_BRANCH);
     if (file) {
@@ -195,6 +206,47 @@ async function fetchFromBranch(branch) {
   const file = path.join(CACHE_DIR, path.basename(entry.path));
   fs.writeFileSync(file, Buffer.from(blob.content, "base64"));
   return file;
+}
+
+/**
+ * Находит самый новый версионированный APK в ветке и скачивает его, только
+ * если он новее уже имеющегося локального файла — чтобы не качать зря.
+ */
+async function fetchNewestFromBranch(branch) {
+  const tree = JSON.parse(
+    (await fetchJson(`https://api.github.com/repos/${REPO}/git/trees/${encodeURIComponent(branch)}?recursive=1`)).toString("utf8")
+  );
+  const apks = (tree.tree || []).filter(
+    (t) => t.type === "blob" && /-v\d+\.\d+\.\d+\.apk$/.test(t.path || "")
+  );
+  if (!apks.length) return null;
+
+  apks.sort((a, b) => versionOf(path.basename(b.path)) - versionOf(path.basename(a.path)));
+  const best = apks[0];
+  const name = path.basename(best.path);
+
+  // Если локальная папка apk/ уже содержит такую же или более новую версию — не качаем
+  try {
+    if (fs.existsSync(APK_DIR)) {
+      const local = fs.readdirSync(APK_DIR).filter((f) => f.endsWith(".apk"));
+      const newestLocal = local.sort((a, b) => versionOf(b) - versionOf(a))[0];
+      if (newestLocal && versionOf(newestLocal) >= versionOf(name)) return null;
+    }
+  } catch (e) {
+    /* игнорируем */
+  }
+
+  fs.mkdirSync(CACHE_DIR, { recursive: true });
+  const cached = path.join(CACHE_DIR, name);
+  if (!fs.existsSync(cached)) {
+    const blob = JSON.parse(
+      (await fetchJson(`https://api.github.com/repos/${REPO}/git/blobs/${best.sha}`)).toString("utf8")
+    );
+    if (!blob.content || blob.encoding !== "base64") return null;
+    fs.writeFileSync(cached, Buffer.from(blob.content, "base64"));
+  }
+
+  return { file: cached, name };
 }
 
 function fetchJson(url) {
