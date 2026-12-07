@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mobilepermission.app.updater.CommandRunner
+import kotlinx.coroutines.launch
 
 /**
  * Экран привилегий: объясняет, что нужно, чтобы приложение могло само
@@ -26,13 +27,16 @@ fun PrivilegesScreen(onRefresh: () -> Unit) {
     var shizukuRunning by remember { mutableStateOf(false) }
     var shizukuReady by remember { mutableStateOf(false) }
     var rootAvailable by remember { mutableStateOf(false) }
+    var shizukuUid by remember { mutableStateOf(-1) }
     var message by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
 
     fun refreshStatus() {
         shizukuInstalled = CommandRunner.isShizukuInstalled(context)
         shizukuRunning = CommandRunner.isShizukuRunning()
         shizukuReady = CommandRunner.shizukuReady()
         rootAvailable = CommandRunner.isRootAvailable()
+        shizukuUid = CommandRunner.shizukuUid()
     }
 
     LaunchedEffect(Unit) { refreshStatus() }
@@ -49,7 +53,12 @@ fun PrivilegesScreen(onRefresh: () -> Unit) {
         StatusCard(
             title = "Shizuku (рекомендуется)",
             ok = shizukuReady,
-            okText = "Доступ есть — приложение может отзывать разрешения напрямую",
+            okText = if (shizukuUid >= 0) {
+                val kind = if (shizukuUid == 0) "root — нежелательно" else "shell, как у ADB"
+                "Доступ есть — команды выполняются с uid $shizukuUid ($kind)"
+            } else {
+                "Доступ есть — приложение может отзывать разрешения напрямую"
+            },
             offText = when {
                 !shizukuInstalled -> "Shizuku не установлен"
                 !shizukuRunning -> "Shizuku установлен, но сервер не запущен"
@@ -77,6 +86,18 @@ fun PrivilegesScreen(onRefresh: () -> Unit) {
             }, modifier = Modifier.weight(1f)) {
                 Text("Открыть Shizuku")
             }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(onClick = {
+            scope.launch {
+                val result = CommandRunner.run(context, "id")
+                message = "Проверка выполнения команды (${result.source}):\n${result.output}"
+            }
+        }, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.PlayArrow, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Проверить выполнение команды (id)")
         }
 
         Spacer(modifier = Modifier.height(16.dp))

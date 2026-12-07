@@ -56,6 +56,16 @@ object CommandRunner {
         false
     }
 
+    /**
+     * UID, под которым выполняются команды Shizuku.
+     * 2000 — обычный shell (как у ADB), 0 — root.
+     */
+    fun shizukuUid(): Int = try {
+        if (rikka.shizuku.Shizuku.pingBinder()) rikka.shizuku.Shizuku.getUid() else -1
+    } catch (e: Throwable) {
+        -1
+    }
+
     fun isRootAvailable(): Boolean = try {
         val process = Runtime.getRuntime().exec(arrayOf("su", "-c", "id"))
         process.waitFor(5, TimeUnit.SECONDS)

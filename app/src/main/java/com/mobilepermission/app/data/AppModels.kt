@@ -14,9 +14,18 @@ data class InstalledApp(
     /** Разрешения, которые реально выданы этому приложению. */
     val grantedPermissions: Set<String> = emptySet(),
     /** Разрешения, запрошенные, но не выданные. */
-    val deniedPermissions: Set<String> = emptySet()
+    val deniedPermissions: Set<String> = emptySet(),
+    /**
+     * Разрешения уровня DANGEROUS — именно они выдаются по согласию пользователя
+     * и отзываются командой `pm revoke`. Определяются динамически по protectionLevel,
+     * а не по захардкоженному списку.
+     */
+    val runtimePermissions: Set<String> = emptySet()
 ) {
     fun isGranted(permission: String): Boolean = permission in grantedPermissions
+
+    /** Разрешение выдано по согласию (runtime) — его можно отозвать. */
+    fun isRuntime(permission: String): Boolean = permission in runtimePermissions
 }
 
 /** Одна строка глобального списка разрешений: приложение + конкретный параметр. */
@@ -25,7 +34,9 @@ data class AppPermission(
     val appName: String,
     val permission: String,
     val granted: Boolean,
-    val isSystemApp: Boolean
+    val isSystemApp: Boolean,
+    /** Разрешение уровня DANGEROUS — отзывается через pm revoke. */
+    val isRuntime: Boolean = false
 )
 
 /**
@@ -203,11 +214,21 @@ private val DESCRIPTIONS: Map<String, Pair<String, Boolean>> = mapOf(
     "RECEIVE_BOOT_COMPLETED" to ("Запуск при включении устройства" to false)
 )
 
-fun describePermission(permission: String): PermissionDetail {
+/**
+ * Описание разрешения.
+ *
+ * @param isRuntime признак того, что разрешение уровня DANGEROUS (выдано по
+ *   согласию пользователя и отзывается через `pm revoke`). Приходит динамически
+ *   из PackageManager — жёсткий список в коде быстро устаревает.
+ */
+fun describePermission(permission: String, isRuntime: Boolean = false): PermissionDetail {
     val short = permission.substringAfterLast(".")
     val simple = short.substringAfterLast(".")
 
-    val (desc, dangerous) = DESCRIPTIONS[simple] ?: ("Системное разрешение" to false)
+    val (desc, staticDangerous) = DESCRIPTIONS[simple] ?: ("Системное разрешение" to false)
+    // Разрешение уровня DANGEROUS по определению «опасное», даже если для
+    // конкретного названия нет описания в списке.
+    val dangerous = staticDangerous || isRuntime
     val isQuery = simple == "QUERY_ALL_PACKAGES"
 
     val kind: PermissionKind
@@ -223,7 +244,9 @@ fun describePermission(permission: String): PermissionDetail {
             appOp = null
             settingsAction = SPECIAL_ACCESS_ACTIONS[simple]
         }
-        simple in RUNTIME_PERMISSIONS -> {
+        // isRuntime приходит динамически (protectionLevel == DANGEROUS) —
+        // так отзыв работает и для разрешений, которых нет в списке.
+        simple in RUNTIME_PERMISSIONS || isRuntime -> {
             kind = PermissionKind.RUNTIME
             appOp = APP_OP_PERMISSIONS[simple]
             settingsAction = SPECIAL_ACCESS_ACTIONS[simple]

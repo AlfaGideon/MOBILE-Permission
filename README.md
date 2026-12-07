@@ -10,15 +10,15 @@
 
 Готовый APK лежит прямо в репозитории — кликните по ссылке, файл скачается автоматически:
 
-**[⬇️ Скачать MOBILE Permission v1.2.0 (APK)](https://github.com/AlfaGideon/MOBILE-Permission/raw/main/apk/MOBILE-Permission-v1.2.0.apk)**
+**[⬇️ Скачать MOBILE Permission v1.2.1 (APK)](https://github.com/AlfaGideon/MOBILE-Permission/raw/main/apk/MOBILE-Permission-v1.2.1.apk)**
 
 ```
-https://github.com/AlfaGideon/MOBILE-Permission/raw/main/apk/MOBILE-Permission-v1.2.0.apk
+https://github.com/AlfaGideon/MOBILE-Permission/raw/main/apk/MOBILE-Permission-v1.2.1.apk
 ```
 
 Также доступны:
 
-- **Релиз на GitHub:** https://github.com/AlfaGideon/MOBILE-Permission/releases/download/v1.2.0/app-release.apk
+- **Релиз на GitHub:** https://github.com/AlfaGideon/MOBILE-Permission/releases/download/v1.2.1/app-release.apk
 - **ПК-панель:** https://8080-ibgj2w0z8j0rx9jh8m31d.e2b.app — кнопка «Скачать APK» отдаёт файл через сервер
 
 APK подписан релизным ключом, поэтому все следующие версии обновляются поверх него по воздуху.
@@ -74,8 +74,8 @@ Shizuku даёт права **shell (uid 2000)** — столько же, ско
 Чтобы выпустить обновление:
 
 ```bash
-git tag v1.2.0
-git push origin v1.2.0
+git tag v1.2.1
+git push origin v1.2.1
 ```
 
 Workflow соберёт APK, подпишет его тем же ключом и опубликует в Releases — после этого

@@ -145,8 +145,8 @@ object PermissionHelper {
      * платформа отклоняет `pm revoke` с ошибкой «is not a changeable permission type»,
      * а режим AppOps на видимость пакетов не влияет.
      */
-    fun revokeCommand(packageName: String, permission: String): String? {
-        val detail = describePermission(permission)
+    fun revokeCommand(packageName: String, permission: String, isRuntime: Boolean = false): String? {
+        val detail = describePermission(permission, isRuntime)
         return when (detail.kind) {
             PermissionKind.RUNTIME -> "pm revoke $packageName $permission"
             PermissionKind.APP_OP -> detail.appOp?.let { "appops set $packageName $it ignore" }
@@ -156,8 +156,8 @@ object PermissionHelper {
     }
 
     /** Команда, которая возвращает разрешение. */
-    fun grantCommand(packageName: String, permission: String): String? {
-        val detail = describePermission(permission)
+    fun grantCommand(packageName: String, permission: String, isRuntime: Boolean = false): String? {
+        val detail = describePermission(permission, isRuntime)
         return when (detail.kind) {
             PermissionKind.RUNTIME -> "pm grant $packageName $permission"
             PermissionKind.APP_OP -> detail.appOp?.let { "appops set $packageName $it allow" }
@@ -170,8 +170,8 @@ object PermissionHelper {
      * Диагностическая команда — ничего не меняет, только показывает состояние.
      * Используется для QUERY_ALL_PACKAGES и специальных доступов.
      */
-    fun inspectCommand(packageName: String, permission: String): String {
-        val detail = describePermission(permission)
+    fun inspectCommand(packageName: String, permission: String, isRuntime: Boolean = false): String {
+        val detail = describePermission(permission, isRuntime)
         return when (detail.kind) {
             PermissionKind.MANIFEST -> "appops get $packageName $OPSTR_QUERY_ALL_PACKAGES"
             PermissionKind.APP_OP -> detail.appOp?.let { "appops get $packageName $it" }
@@ -189,11 +189,16 @@ object PermissionHelper {
      * Готовая ADB-команда для копирования: действие — если оно доступно,
      * иначе диагностика (ничего не меняет).
      */
-    fun adbCommandFor(packageName: String, permission: String, currentlyGranted: Boolean): String {
-        val detail = describePermission(permission)
+    fun adbCommandFor(
+        packageName: String,
+        permission: String,
+        currentlyGranted: Boolean,
+        isRuntime: Boolean = false
+    ): String {
+        val detail = describePermission(permission, isRuntime)
         val command = if (detail.kind.supportsShellCommand) {
-            if (currentlyGranted) revokeCommand(packageName, permission)
-            else grantCommand(packageName, permission)
+            if (currentlyGranted) revokeCommand(packageName, permission, isRuntime)
+            else grantCommand(packageName, permission, isRuntime)
         } else {
             null
         }

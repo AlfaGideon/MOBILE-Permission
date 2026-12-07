@@ -25,9 +25,9 @@ import com.mobilepermission.app.utils.PermissionHelper
 @Composable
 fun AllPermissionsScreen(
     permissions: List<AppPermission>,
-    onAction: (packageName: String, permission: String, grant: Boolean) -> Unit,
-    onInspect: (packageName: String, permission: String) -> Unit,
-    onCopyAdb: (packageName: String, permission: String, grant: Boolean) -> Unit,
+    onAction: (packageName: String, permission: String, grant: Boolean, isRuntime: Boolean) -> Unit,
+    onInspect: (packageName: String, permission: String, isRuntime: Boolean) -> Unit,
+    onCopyAdb: (packageName: String, permission: String, grant: Boolean, isRuntime: Boolean) -> Unit,
     onOpenApp: (packageName: String) -> Unit,
     onOpenPermissionSettings: (packageName: String, permission: String) -> Unit
 ) {
@@ -44,7 +44,7 @@ fun AllPermissionsScreen(
                 row.packageName.contains(query, ignoreCase = true) ||
                 row.permission.contains(query, ignoreCase = true)
             val matchesGranted = !onlyGranted || row.granted
-            val matchesDanger = !onlyDangerous || describePermission(row.permission).isDangerous
+            val matchesDanger = !onlyDangerous || describePermission(row.permission, row.isRuntime).isDangerous
             matchesQuery && matchesGranted && matchesDanger
         }
     }
@@ -160,16 +160,19 @@ fun AllPermissionsScreen(
 
                 if (isOpen) {
                     rows.sortedWith(
-                        compareByDescending<AppPermission> { describePermission(it.permission).isDangerous }
+                        compareByDescending<AppPermission> { describePermission(it.permission, it.isRuntime).isDangerous }
                             .thenBy { it.permission }
                     ).forEach { row ->
                         PermissionCard(
                             permission = row.permission,
                             granted = row.granted,
-                            onRevoke = { onAction(row.packageName, row.permission, false) },
-                            onGrant = { onAction(row.packageName, row.permission, true) },
-                            onInspect = { onInspect(row.packageName, row.permission) },
-                            onCopyAdb = { onCopyAdb(row.packageName, row.permission, row.granted) },
+                            isRuntime = row.isRuntime,
+                            onRevoke = { onAction(row.packageName, row.permission, false, row.isRuntime) },
+                            onGrant = { onAction(row.packageName, row.permission, true, row.isRuntime) },
+                            onInspect = { onInspect(row.packageName, row.permission, row.isRuntime) },
+                            onCopyAdb = {
+                                onCopyAdb(row.packageName, row.permission, row.granted, row.isRuntime)
+                            },
                             onOpenSettings = { onOpenPermissionSettings(row.packageName, row.permission) }
                         )
                     }

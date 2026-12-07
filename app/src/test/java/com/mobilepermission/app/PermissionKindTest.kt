@@ -135,4 +135,38 @@ class PermissionKindTest {
         )
         assertEquals("adb shell pm revoke com.example.app android.permission.CAMERA", text)
     }
+
+    @Test
+    fun dynamicallyDetectedRuntimePermissionIsRevocable() {
+        val permission = "com.vendor.permission.CUSTOM_RISKY"
+        val detail = describePermission(permission, isRuntime = true)
+        assertEquals(PermissionKind.RUNTIME, detail.kind)
+        assertTrue(detail.isDangerous)
+        assertEquals(
+            "pm revoke com.example.app com.vendor.permission.CUSTOM_RISKY",
+            PermissionHelper.revokeCommand("com.example.app", permission, isRuntime = true)
+        )
+        assertEquals(
+            "pm grant com.example.app com.vendor.permission.CUSTOM_RISKY",
+            PermissionHelper.grantCommand("com.example.app", permission, isRuntime = true)
+        )
+    }
+
+    @Test
+    fun dynamicRuntimeDetectionBeatsTheStaticList() {
+        // Разрешения нет в захардкоженном списке: без динамической проверки оно
+        // попадало в NORMAL, команда была null — и кнопка вела в настройки.
+        val permission = "com.vendor.permission.CUSTOM_RISKY"
+        assertEquals(PermissionKind.NORMAL, describePermission(permission).kind)
+        assertEquals(PermissionKind.RUNTIME, describePermission(permission, isRuntime = true).kind)
+    }
+
+    @Test
+    fun adbCommandUsesPmRevokeForDynamicRuntimePermission() {
+        val permission = "com.vendor.permission.CUSTOM_RISKY"
+        val text = PermissionHelper.adbCommandFor(
+            "com.example.app", permission, true, isRuntime = true
+        )
+        assertEquals("adb shell pm revoke com.example.app com.vendor.permission.CUSTOM_RISKY", text)
+    }
 }
