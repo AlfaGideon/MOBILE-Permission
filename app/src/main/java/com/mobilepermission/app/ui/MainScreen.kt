@@ -110,7 +110,8 @@ fun MainScreen() {
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Приложения") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("QUERY_ALL_PACKAGES") })
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Обновления") })
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Разрешения") })
+                Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Обновления") })
             }
             if (apps.isNotEmpty() && selectedTab == 0 && selectedApp == null) {
                 Row(
@@ -149,24 +150,30 @@ fun MainScreen() {
                             onBack = { selectedApp = null },
                             onOpenSettings = { PermissionHelper.openAppPermissions(context, selectedApp!!.packageName) },
                             onOpenDetails = { PermissionHelper.openAppDetails(context, selectedApp!!.packageName) },
-                            onRevokeQuery = {
-                                val ok = PermissionHelper.tryRevokeViaRoot(selectedApp!!.packageName)
+                            onPermissionAction = { permission, grant ->
+                                val pkg = selectedApp!!.packageName
+                                val ok = if (grant) {
+                                    PermissionHelper.tryGrantViaRoot(pkg, permission)
+                                } else {
+                                    PermissionHelper.tryRevokeViaRoot(pkg, permission)
+                                }
                                 if (!ok) {
-                                    PermissionHelper.openAppDetails(context, selectedApp!!.packageName)
+                                    // Без root Android это запрещает — открываем настройки разрешений
+                                    PermissionHelper.openAppPermissions(context, pkg)
+                                }
+                                scope.launch {
+                                    apps = AppScanner.scanInstalledApps(context)
+                                    selectedApp = apps.firstOrNull { it.packageName == pkg }
                                 }
                             },
-                            onGrantQuery = {
-                                val ok = PermissionHelper.tryGrantViaRoot(selectedApp!!.packageName)
-                                if (!ok) {
-                                    PermissionHelper.openAppPermissions(context, selectedApp!!.packageName)
+                            onCopyAdbFor = { permission ->
+                                val pkg = selectedApp!!.packageName
+                                val command = if (selectedApp!!.isGranted(permission)) {
+                                    PermissionHelper.adbRevokeCommand(pkg, permission)
+                                } else {
+                                    PermissionHelper.adbGrantCommand(pkg, permission)
                                 }
-                            },
-                            onCopyAdb = {
-                                PermissionHelper.copyToClipboard(
-                                    context,
-                                    "ADB",
-                                    PermissionHelper.adbRevokeCommand(selectedApp!!.packageName)
-                                )
+                                PermissionHelper.copyToClipboard(context, "ADB", command)
                             }
                         )
                     } else {
@@ -177,7 +184,35 @@ fun MainScreen() {
                     }
                 }
                 1 -> QueryAllPackagesScreen(apps = apps, onAppClick = { selectedApp = it; selectedTab = 0 })
-                2 -> UpdateScreen(
+                2 -> AllPermissionsScreen(
+                    permissions = remember(apps) { AppScanner.collectAllPermissions(apps) },
+                    onAction = { packageName, permission, grant ->
+                        val ok = if (grant) {
+                            PermissionHelper.tryGrantViaRoot(packageName, permission)
+                        } else {
+                            PermissionHelper.tryRevokeViaRoot(packageName, permission)
+                        }
+                        if (!ok) {
+                            PermissionHelper.openAppPermissions(context, packageName)
+                        }
+                        scope.launch {
+                            apps = AppScanner.scanInstalledApps(context)
+                        }
+                    },
+                    onCopyAdb = { packageName, permission, granted ->
+                        val command = if (granted) {
+                            PermissionHelper.adbRevokeCommand(packageName, permission)
+                        } else {
+                            PermissionHelper.adbGrantCommand(packageName, permission)
+                        }
+                        PermissionHelper.copyToClipboard(context, "ADB", command)
+                    },
+                    onOpenApp = { packageName ->
+                        selectedApp = apps.firstOrNull { it.packageName == packageName }
+                        selectedTab = 0
+                    }
+                )
+                3 -> UpdateScreen(
                     checking = otaChecking,
                     release = otaRelease,
                     progress = otaProgress,
@@ -360,9 +395,8 @@ fun AppDetailScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDetails: () -> Unit,
-    onRevokeQuery: () -> Unit,
-    onGrantQuery: () -> Unit,
-    onCopyAdb: () -> Unit
+    onPermissionAction: (String, Boolean) -> Unit,
+    onCopyAdbFor: (String) -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
@@ -390,9 +424,13 @@ fun AppDetailScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Row {
-                        Button(onClick = onRevokeQuery) { Text("Отключить") }
+                        Button(onClick = { onPermissionAction(PermissionHelper.QUERY_ALL_PACKAGES, false) }) {
+                            Text("Отключить")
+                        }
                         Spacer(modifier = Modifier.width(8.dp))
-                        OutlinedButton(onClick = onGrantQuery) { Text("Включить") }
+                        OutlinedButton(onClick = { onPermissionAction(PermissionHelper.QUERY_ALL_PACKAGES, true) }) {
+                            Text("Включить")
+                        }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Row {
@@ -401,7 +439,7 @@ fun AppDetailScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(onClick = onCopyAdb, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { onCopyAdbFor(PermissionHelper.QUERY_ALL_PACKAGES) }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.ContentCopy, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Скопировать ADB-команду")
@@ -422,17 +460,82 @@ fun AppDetailScreen(
             OutlinedButton(onClick = onOpenDetails) { Text("Детали приложения") }
         }
         Spacer(modifier = Modifier.height(16.dp))
-        Text("Все разрешения (${app.permissions.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            "Разрешения (${app.permissions.size}) — отзыв и выдача по одному",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
         app.permissions.forEach { perm ->
-            val detail = describePermission(perm)
-            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Column(modifier = Modifier.padding(12.dp)) {
+            PermissionCard(
+                permission = perm,
+                granted = app.isGranted(perm),
+                onRevoke = { onPermissionAction(perm, false) },
+                onGrant = { onPermissionAction(perm, true) },
+                onCopyAdb = { onCopyAdbFor(perm) }
+            )
+        }
+    }
+}
+
+/**
+ * Карточка одного разрешения: состояние (выдано / не выдано) и кнопки
+ * «Отозвать» либо «Разрешить», плюс копирование ADB-команды.
+ */
+@Composable
+fun PermissionCard(
+    permission: String,
+    granted: Boolean,
+    onRevoke: () -> Unit,
+    onGrant: () -> Unit,
+    onCopyAdb: () -> Unit
+) {
+    val detail = describePermission(permission)
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        colors = if (granted) {
+            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        } else {
+            CardDefaults.cardColors()
+        }
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(detail.shortName, fontWeight = FontWeight.Bold)
-                    Text(detail.name, style = MaterialTheme.typography.bodySmall)
-                    Text(detail.description, style = MaterialTheme.typography.bodySmall)
-                    if (detail.isDangerous) {
-                        Text("Опасное разрешение", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    }
+                    Text(
+                        if (granted) "✅ Выдано" else "⛔ Не выдано",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                    )
+                }
+                if (detail.isQueryAllPackages) {
+                    Icon(
+                        Icons.Default.Warning,
+                        contentDescription = "Опасное разрешение",
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+            Text(detail.name, style = MaterialTheme.typography.bodySmall)
+            Text(detail.description, style = MaterialTheme.typography.bodySmall)
+            if (detail.isDangerous) {
+                Text(
+                    "Опасное разрешение",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (granted) {
+                    OutlinedButton(onClick = onRevoke) { Text("Отозвать") }
+                } else {
+                    Button(onClick = onGrant) { Text("Разрешить") }
+                }
+                OutlinedButton(onClick = onCopyAdb) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("ADB")
                 }
             }
         }
