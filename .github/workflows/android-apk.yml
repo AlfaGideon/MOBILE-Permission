@@ -194,7 +194,7 @@ jobs:
 
       - name: 🗂 Публикация APK в ветку apk-dist
         run: |
-          set -e
+          set +e
           rm -rf /tmp/apk-dist
           mkdir -p /tmp/apk-dist
           cp dist/*.apk /tmp/apk-dist/ 2>/dev/null || true
@@ -203,15 +203,24 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -q -m "APK build ${{ github.sha }}" || exit 0
+          git commit -q -m "APK build ${{ github.sha }}" 2>>/tmp/apkdist.log
           git push --force \
             "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
-            HEAD:refs/heads/apk-dist
+            HEAD:refs/heads/apk-dist >>/tmp/apkdist.log 2>&1
+          STATUS=$?
           {
             echo "### 🗂 Ветка apk-dist"
             echo ""
-            echo "APK опубликован в ветку \`apk-dist\` — ПК-панель забирает его через GitHub API."
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$STATUS" -eq 0 ]; then
+            echo "APK опубликован в ветку \`apk-dist\` — ПК-панель забирает его через GitHub API." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "⚠️ Не удалось обновить ветку \`apk-dist\` (код $STATUS). Это вспомогательный канал — сборка не прерывается." >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            cat /tmp/apkdist.log 2>/dev/null | tail -20 >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 0
 
       - name: 🗂 Публикация APK в репозиторий
         run: |
@@ -293,7 +302,7 @@ jobs:
             echo "Коммит: \`${{ github.sha }}\`"
             echo ""
             echo '```'
-            for f in /tmp/build_debug.log /tmp/build.log /tmp/test.log; do
+            for f in /tmp/build_debug.log /tmp/build.log /tmp/test.log /tmp/apkdist.log; do
               if [ -f "$f" ]; then
                 echo "=== $f ==="
                 tail -120 "$f"
