@@ -16,7 +16,6 @@ import androidx.compose.ui.unit.dp
 import com.mobilepermission.app.data.AppPermission
 import com.mobilepermission.app.data.describePermission
 import com.mobilepermission.app.utils.PermissionHelper
-import kotlinx.coroutines.launch
 
 /**
  * Глобальный список разрешений: видно, какое разрешение какому приложению
@@ -31,7 +30,6 @@ fun AllPermissionsScreen(
     onOpenApp: (packageName: String) -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var onlyGranted by remember { mutableStateOf(true) }
     var onlyDangerous by remember { mutableStateOf(false) }
@@ -50,10 +48,14 @@ fun AllPermissionsScreen(
     }
 
     // Группируем по приложению — так список остаётся читаемым
-    val grouped = remember(filtered) {
+    val grouped: List<Pair<Pair<String, String>, List<AppPermission>>> = remember(filtered) {
         filtered.groupBy { it.packageName to it.appName }
             .toList()
-            .sortedWith(compareByDescending({ it.second.any { p -> describePermission(p.permission).isQueryAllPackages } }, { it.first.second.lowercase() }))
+            .sortedWith(
+                compareByDescending<Pair<Pair<String, String>, List<AppPermission>>> { entry ->
+                    entry.second.any { row -> describePermission(row.permission).isQueryAllPackages }
+                }.thenBy { entry -> entry.first.second.lowercase() }
+            )
     }
 
     val grantedCount = remember(permissions) { permissions.count { it.granted } }
