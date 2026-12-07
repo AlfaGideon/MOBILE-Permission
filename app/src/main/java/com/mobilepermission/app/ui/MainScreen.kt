@@ -1,6 +1,5 @@
 package com.mobilepermission.app.ui
 
-import android.graphics.drawable.Drawable
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -17,8 +16,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
@@ -27,7 +28,9 @@ import com.mobilepermission.app.updater.CommandRunner
 import com.mobilepermission.app.updater.UpdateManager
 import com.mobilepermission.app.utils.AppScanner
 import com.mobilepermission.app.utils.PermissionHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,8 +92,13 @@ fun MainScreen() {
                                         otaProgress = p
                                     }
                                     if (file != null) {
-                                        otaStatus = "Скачано. Открываю установку..."
-                                        UpdateManager.installApk(context, file)
+                                        val install = UpdateManager.installApk(context, file)
+                                        otaStatus = if (install.ok) {
+                                            "Скачано, открываю установщик..."
+                                        } else {
+                                            "Скачано, но установщик не открылся: ${install.message}"
+                                        }
+                                        actionResult = install.message
                                     } else {
                                         otaStatus = "Не удалось скачать. Откройте страницу релизов."
                                     }
@@ -116,7 +124,17 @@ fun MainScreen() {
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
-                        Text(actionResult, style = MaterialTheme.typography.bodySmall)
+                        Box(
+                            modifier = Modifier
+                                .heightIn(max = 320.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            Text(
+                                actionResult,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             "Нажмите, чтобы скрыть",
@@ -217,6 +235,34 @@ fun MainScreen() {
                                 PermissionHelper.openPermissionSettings(
                                     context, selectedApp!!.packageName, permission
                                 )
+                            },
+                            onInspectAppOps = {
+                                val pkg = selectedApp!!.packageName
+                                val command = PermissionHelper.appOpsListCommand(pkg)
+                                scope.launch {
+                                    val result = CommandRunner.run(context, command)
+                                    actionResult =
+                                        "Системные возможности (${result.source}):\n${result.output}"
+                                }
+                            },
+                            onToggleAppEnabled = {
+                                val pkg = selectedApp!!.packageName
+                                val wasEnabled = selectedApp!!.isEnabled
+                                val command = if (wasEnabled) {
+                                    PermissionHelper.disableAppCommand(pkg)
+                                } else {
+                                    PermissionHelper.enableAppCommand(pkg)
+                                }
+                                scope.launch {
+                                    val result = CommandRunner.run(context, command)
+                                    actionResult = (if (wasEnabled) {
+                                        "Приложение отключено"
+                                    } else {
+                                        "Приложение включено"
+                                    }) + " (${result.source}):\n${result.output}"
+                                    apps = AppScanner.scanInstalledApps(context)
+                                    selectedApp = apps.firstOrNull { it.packageName == pkg }
+                                }
                             }
                         )
                     } else {
@@ -294,8 +340,13 @@ fun MainScreen() {
                                 otaProgress = 0
                                 val file = UpdateManager.downloadApk(context, otaRelease!!.apkUrl!!) { p -> otaProgress = p }
                                 if (file != null) {
-                                    otaStatus = "Скачано. Открываю установку..."
-                                    UpdateManager.installApk(context, file)
+                                    val install = UpdateManager.installApk(context, file)
+                                    otaStatus = if (install.ok) {
+                                        "Скачано, открываю установщик..."
+                                    } else {
+                                        "Скачано, но установщик не открылся: ${install.message}"
+                                    }
+                                    actionResult = install.message
                                 } else {
                                     otaStatus = "Ошибка скачивания"
                                 }
@@ -382,11 +433,7 @@ fun AppListScreen(apps: List<InstalledApp>, onAppClick: (InstalledApp) -> Unit) 
                     }
                 },
                 leadingContent = {
-                    if (app.icon != null) {
-                        AppIcon(icon = app.icon!!)
-                    } else {
-                        Icon(Icons.Default.Apps, contentDescription = null)
-                    }
+                    AppIcon(packageName = app.packageName)
                 },
                 trailingContent = {
                     RiskBadge(risk)
@@ -415,21 +462,37 @@ fun RiskCounter(label: String, value: Int, color: Color, modifier: Modifier = Mo
     }
 }
 
+/**
+ * Иконка приложения грузится лениво и в фоновом потоке.
+ *
+ * Если тянуть иконки всех установленных приложений во время сканирования,
+ * главный поток замирал на несколько секунд — Android показывал диалог
+ * «Приложение не отвечает». Теперь иконка нужна только для видимых строк.
+ */
 @Composable
-fun AppIcon(icon: Drawable) {
-    // Растеризация выполняется вне composable-вызова: try/catch вокруг
-    // вызова composable-функции запрещён компилятором Compose.
-    val bitmap = remember(icon) {
-        try {
-            icon.toBitmap().asImageBitmap()
-        } catch (e: Exception) {
-            null
+fun AppIcon(packageName: String, sizeDp: Int = 40) {
+    val context = LocalContext.current
+    val image by produceState<ImageBitmap?>(null, packageName) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                context.packageManager.getApplicationIcon(packageName).toBitmap().asImageBitmap()
+            } catch (e: Exception) {
+                null
+            }
         }
     }
-    if (bitmap != null) {
-        Image(bitmap = bitmap, contentDescription = null, modifier = Modifier.size(40.dp))
+    if (image != null) {
+        Image(
+            bitmap = image!!,
+            contentDescription = null,
+            modifier = Modifier.size(sizeDp.dp)
+        )
     } else {
-        Icon(Icons.Default.Apps, contentDescription = null)
+        Icon(
+            Icons.Default.Apps,
+            contentDescription = null,
+            modifier = Modifier.size(sizeDp.dp)
+        )
     }
 }
 
@@ -460,7 +523,9 @@ fun AppDetailScreen(
     onPermissionAction: (String, Boolean) -> Unit,
     onInspectPermission: (String) -> Unit,
     onCopyAdbFor: (String) -> Unit,
-    onOpenPermissionSettings: (String) -> Unit
+    onOpenPermissionSettings: (String) -> Unit,
+    onInspectAppOps: () -> Unit,
+    onToggleAppEnabled: () -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
@@ -514,6 +579,48 @@ fun AppDetailScreen(
             }
             Spacer(modifier = Modifier.height(12.dp))
         }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text("Системные возможности приложения", fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Часть разрешений выдаётся при установке без согласия пользователя (уровень normal/signature) — " +
+                        "их нельзя отозвать через pm revoke. Но можно ограничить саму операцию через AppOps " +
+                        "и полностью отключить приложение.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onInspectAppOps, modifier = Modifier.weight(1f)) {
+                        Text("Список AppOps")
+                    }
+                    Button(
+                        onClick = onToggleAppEnabled,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (app.isEnabled) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
+                        )
+                    ) {
+                        Text(if (app.isEnabled) "Отключить" else "Включить")
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    if (app.isEnabled) {
+                        "«Отключить» останавливает приложение и убирает все его возможности, включая выданные при установке. Действие обратимо."
+                    } else {
+                        "Приложение отключено: оно не запускается и не имеет доступа ни к камере, ни к геолокации, ни к списку пакетов."
+                    },
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
 
         Row {
             Button(onClick = onOpenSettings) { Text("Разрешения") }
@@ -672,7 +779,7 @@ fun QueryAllPackagesScreen(apps: List<InstalledApp>, onAppClick: (InstalledApp) 
         offenders.forEach { app ->
             Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { onAppClick(app) }) {
                 Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (app.icon != null) AppIcon(icon = app.icon!!)
+                    AppIcon(packageName = app.packageName)
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(app.appName, fontWeight = FontWeight.Bold)

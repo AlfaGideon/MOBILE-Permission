@@ -169,4 +169,34 @@ class PermissionKindTest {
         )
         assertEquals("adb shell pm revoke com.example.app com.vendor.permission.CUSTOM_RISKY", text)
     }
+
+    @Test
+    fun installTimeCapabilitiesAreManagedThroughAppOps() {
+        // Разрешения уровня normal нельзя отозвать через pm revoke, но саму
+        // операцию можно заблокировать через AppOps.
+        val detail = describePermission("android.permission.MANAGE_EXTERNAL_STORAGE")
+        assertEquals(PermissionKind.APP_OP, detail.kind)
+        assertEquals("MANAGE_EXTERNAL_STORAGE", detail.appOp)
+        assertEquals(
+            "appops set com.example.app MANAGE_EXTERNAL_STORAGE ignore",
+            PermissionHelper.revokeCommand("com.example.app", "android.permission.MANAGE_EXTERNAL_STORAGE")
+        )
+        assertEquals(
+            "appops set com.example.app MANAGE_EXTERNAL_STORAGE allow",
+            PermissionHelper.grantCommand("com.example.app", "android.permission.MANAGE_EXTERNAL_STORAGE")
+        )
+    }
+
+    @Test
+    fun appCanBeDisabledAndEnabledBack() {
+        assertEquals(
+            "pm disable-user --user 0 com.example.app",
+            PermissionHelper.disableAppCommand("com.example.app")
+        )
+        assertEquals(
+            "pm enable --user 0 com.example.app",
+            PermissionHelper.enableAppCommand("com.example.app")
+        )
+        assertEquals("appops get com.example.app", PermissionHelper.appOpsListCommand("com.example.app"))
+    }
 }
