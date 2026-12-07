@@ -182,6 +182,24 @@ object PermissionHelper {
         }
     }
 
+    /**
+     * Полный список операций AppOps приложения — то есть что ему реально
+     * разрешено делать сейчас. Команда ничего не меняет, только показывает.
+     */
+    fun appOpsListCommand(packageName: String): String = "appops get $packageName"
+
+    /**
+     * Отключение приложения для текущего пользователя.
+     *
+     * Единственный способ прекратить доступ, выданный при установке: разрешение
+     * остаётся в манифесте, но приложение не запускается и ничего не видит.
+     * Действие обратимо — `pm enable` возвращает приложение как было.
+     */
+    fun disableAppCommand(packageName: String): String = "pm disable-user --user 0 $packageName"
+
+    /** Обратное действие: включить отключённое приложение. */
+    fun enableAppCommand(packageName: String): String = "pm enable --user 0 $packageName"
+
     /** Команда в формате для ручного выполнения через ADB. */
     fun adbCommand(command: String): String = "adb shell $command"
 

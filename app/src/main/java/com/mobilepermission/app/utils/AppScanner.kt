@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.content.pm.PermissionInfo
 import com.mobilepermission.app.data.AppPermission
 import com.mobilepermission.app.data.InstalledApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Сканирование установленных приложений и их запрошенных разрешений.
@@ -17,7 +19,15 @@ object AppScanner {
 
     const val QUERY_ALL_PACKAGES = "android.permission.QUERY_ALL_PACKAGES"
 
-    fun scanInstalledApps(context: Context): List<InstalledApp> {
+    /**
+     * Сканирование выполняется в фоновом потоке.
+     *
+     * Раньше оно шло по главному потоку: сотни вызовов PackageManager плюс
+     * декодирование иконок всех приложений занимали десятки секунд — Android
+     * показывал диалог «Приложение не отвечает» (ANR).
+     */
+    suspend fun scanInstalledApps(context: Context): List<InstalledApp> =
+        withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val apps = mutableListOf<InstalledApp>()
 
@@ -47,7 +57,8 @@ object AppScanner {
                 } catch (e: Exception) {
                     pkg
                 }
-                val icon = try { pm.getApplicationIcon(info) } catch (e: Exception) { null }
+                // Иконки не грузим здесь: они тянутся лениво при отрисовке
+                // списка (см. AppIcon) — так главный поток не встаёт.
                 val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
                 val isEnabled = isPackageEnabled(pm, pkg)
 
@@ -55,7 +66,7 @@ object AppScanner {
                     InstalledApp(
                         packageName = pkg,
                         appName = appName,
-                        icon = icon,
+                        icon = null,
                         versionName = pkgInfo.versionName,
                         permissions = permissions,
                         hasQueryAllPackages = hasQuery,
@@ -72,7 +83,7 @@ object AppScanner {
         }
 
         // Сначала приложения с QUERY_ALL_PACKAGES, затем по имени
-        return apps.sortedWith(
+        apps.sortedWith(
             compareByDescending<InstalledApp> { it.hasQueryAllPackages }
                 .thenBy { it.appName.lowercase() }
         )

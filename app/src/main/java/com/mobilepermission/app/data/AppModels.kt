@@ -62,7 +62,7 @@ enum class PermissionKind {
 val PermissionKind.title: String
     get() = when (this) {
         PermissionKind.RUNTIME -> "Опасное разрешение — отзывается командой pm revoke"
-        PermissionKind.APP_OP -> "Управляется через AppOps (appops set)"
+        PermissionKind.APP_OP -> "Отключается через AppOps — блокирует саму возможность"
         PermissionKind.BATTERY -> "Отключается через оптимизацию батареи"
         PermissionKind.SPECIAL_ACCESS -> "Только через экран специального доступа"
         PermissionKind.MANIFEST -> "Действует, пока объявлено в манифесте — отозвать нельзя"
@@ -148,10 +148,15 @@ private val APP_OP_PERMISSIONS = mapOf(
     "ACCESS_WIFI_STATE" to "WIFI_SCAN",
     "VIBRATE" to "VIBRATE",
     "WAKE_LOCK" to "WAKE_LOCK",
-    // Специальные операции AppOps (без привязки к manifest-разрешению)
+    // Специальные операции AppOps (без привязки к manifest-разрешению).
+    // Именно они позволяют ограничить возможности, выданные при установке:
+    // разрешение остаётся выданным, но сама операция блокируется.
     "SYSTEM_ALERT_WINDOW" to "SYSTEM_ALERT_WINDOW",
     "REQUEST_INSTALL_PACKAGES" to "REQUEST_INSTALL_PACKAGES",
-    "SCHEDULE_EXACT_ALARM" to "SCHEDULE_EXACT_ALARM"
+    "SCHEDULE_EXACT_ALARM" to "SCHEDULE_EXACT_ALARM",
+    "MANAGE_EXTERNAL_STORAGE" to "MANAGE_EXTERNAL_STORAGE",
+    "INTERACT_ACROSS_PROFILES" to "INTERACT_ACROSS_PROFILES",
+    "FOREGROUND_SERVICE" to "START_FOREGROUND"
 )
 
 /** Экраны настроек, где есть переключатель специального доступа. */

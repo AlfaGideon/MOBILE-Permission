@@ -10,15 +10,15 @@
 
 Готовый APK лежит прямо в репозитории — кликните по ссылке, файл скачается автоматически:
 
-**[⬇️ Скачать MOBILE Permission v1.2.1 (APK)](https://github.com/AlfaGideon/MOBILE-Permission/raw/main/apk/MOBILE-Permission-v1.2.1.apk)**
+**[⬇️ Скачать MOBILE Permission v1.2.2 (APK)](https://github.com/AlfaGideon/MOBILE-Permission/raw/main/apk/MOBILE-Permission-v1.2.2.apk)**
 
 ```
-https://github.com/AlfaGideon/MOBILE-Permission/raw/main/apk/MOBILE-Permission-v1.2.1.apk
+https://github.com/AlfaGideon/MOBILE-Permission/raw/main/apk/MOBILE-Permission-v1.2.2.apk
 ```
 
 Также доступны:
 
-- **Релиз на GitHub:** https://github.com/AlfaGideon/MOBILE-Permission/releases/download/v1.2.1/app-release.apk
+- **Релиз на GitHub:** https://github.com/AlfaGideon/MOBILE-Permission/releases/download/v1.2.2/app-release.apk
 - **ПК-панель:** https://8080-ibgj2w0z8j0rx9jh8m31d.e2b.app — кнопка «Скачать APK» отдаёт файл через сервер
 
 APK подписан релизным ключом, поэтому все следующие версии обновляются поверх него по воздуху.
@@ -34,6 +34,10 @@ APK подписан релизным ключом, поэтому все сле
   чтобы отзывать «опасные» разрешения (`pm revoke`) и управлять AppOps-операциями (`appops set`).
 - 🔎 Честный разбор `QUERY_ALL_PACKAGES`: приложение объясняет, что это разрешение **нельзя отозвать**
   (платформа отклоняет `pm revoke`, а режим AppOps на видимость пакетов не влияет) — и что реально помогает.
+- 🛡️ Блокировка возможностей, выданных **при установке**: у каждого приложения можно посмотреть полный
+  список операций AppOps (`appops get`) и отключить конкретную возможность (`appops set … ignore`),
+  а также отключить само приложение (`pm disable-user`) — это обратимо и гасит в том числе
+  `QUERY_ALL_PACKAGES`, который иначе отозвать нельзя.
 - 🔐 Быстрый переход к экрану разрешений любого приложения.
 - 📡 OTA-обновление по воздуху с первой версии — приложение само проверяет GitHub Releases.
 
@@ -74,8 +78,8 @@ Shizuku даёт права **shell (uid 2000)** — столько же, ско
 Чтобы выпустить обновление:
 
 ```bash
-git tag v1.2.1
-git push origin v1.2.1
+git tag v1.2.2
+git push origin v1.2.2
 ```
 
 Workflow соберёт APK, подпишет его тем же ключом и опубликует в Releases — после этого
