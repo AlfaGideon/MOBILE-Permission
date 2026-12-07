@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MOBILE Permission — Панель управления разрешениями</title>
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">🛡️</div>
+    <div>
+      <h1>MOBILE Permission</h1>
+      <p class="sub">Панель управления разрешениями приложений · v<span id="appVersion">1.0.0</span></p>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <span id="otaBadge" class="badge badge-neutral">OTA: проверка…</span>
+    <button id="checkUpdateBtn" class="btn btn-ghost">Проверить обновление</button>
+  </div>
+</header>
+
+<main>
+  <section class="hero card">
+    <div class="hero-text">
+      <h2>Скачайте APK — обновления приходят прямо в приложении</h2>
+      <p>
+        Приложение показывает, какие разрешения выданы сторонним программам, и помогает их отозвать.
+        Ключевая возможность — отключение <strong>«Запрос информации обо всех пакетах»</strong>
+        (<code>QUERY_ALL_PACKAGES</code>): банковские приложения используют список установленных программ,
+        чтобы ограничивать свою работу — примерно так же, как они реагируют на root-доступ.
+      </p>
+      <div class="hero-actions">
+        <button id="downloadBtn" class="btn btn-primary">
+          <span class="btn-label">Скачать APK</span>
+        </button>
+        <a class="btn btn-ghost" href="/docs/guide.md" id="docsLink">Инструкция</a>
+      </div>
+      <p class="hint" id="downloadHint">Загрузка идёт через этот сервер — переходить на сторонние сайты не нужно.</p>
+      <div class="progress" id="progressWrap" hidden>
+        <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+        <span id="progressText">0%</span>
+      </div>
+    </div>
+    <div class="hero-art">
+      <div class="shield">🛡️</div>
+      <ul class="feature-list">
+        <li>Аудит разрешений всех установленных приложений</li>
+        <li>Детектор <code>QUERY_ALL_PACKAGES</code></li>
+        <li>Отзыв разрешений (root / ADB / настройки)</li>
+        <li>OTA-обновление с первой версии</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="grid">
+    <article class="card danger-card">
+      <h3>⚠️ Запрос информации обо всех пакетах</h3>
+      <p class="mono">android.permission.QUERY_ALL_PACKAGES</p>
+      <p>
+        Разрешение позволяет приложению видеть <strong>полный список установленных программ</strong>.
+        Само по себе оно не даёт доступа к данным, но служит «сканером окружения»:
+        банковские и платёжные приложения определяют по нему root, VPN, эмуляторы, средства обхода
+        защиты и конкурирующие сервисы — после чего ограничивают функциональность или полностью
+        блокируют вход.
+      </p>
+      <p class="sub">В Android 11+ это разрешение выдаётся вручную, но отозвать его из-под системы
+      стороннему приложению нельзя — только через настройки, ADB или root.</p>
+      <div class="howto">
+        <h4>Как отключить</h4>
+        <ol>
+          <li><strong>Через ADB</strong> (без root, с USB-отладкой):
+            <code class="block">adb shell pm revoke &lt;package&gt; android.permission.QUERY_ALL_PACKAGES</code>
+          </li>
+          <li><strong>Через настройки</strong>: Настройки → Приложения → [приложение] → Разрешения → «Видеть все приложения» → Отклонить.</li>
+          <li><strong>С root</strong>: команда <code>pm revoke</code> выполняется прямо из приложения.</li>
+        </ol>
+      </div>
+    </article>
+
+    <article class="card">
+      <h3>📋 Что умеет приложение</h3>
+      <ul class="plain-list">
+        <li><strong>Список приложений</strong> — все установленные программы с иконками, версией и запрошенными разрешениями.</li>
+        <li><strong>Карточка приложения</strong> — расшифровка каждого разрешения на человеческом языке.</li>
+        <li><strong>Оценка риска</strong> — метки «безопасно / внимание / опасно» по набору разрешений.</li>
+        <li><strong>Быстрый переход в настройки</strong> — к экрану разрешений конкретного приложения.</li>
+        <li><strong>Обновление по воздуху</strong> — проверка GitHub Releases прямо из приложения.</li>
+      </ul>
+    </article>
+
+    <article class="card">
+      <h3>🔐 Как работает отзыв разрешений</h3>
+      <table class="table">
+        <thead><tr><th>Способ</th><th>Требуется</th><th>Применимость</th></tr></thead>
+        <tbody>
+          <tr><td>Кнопка «Отключить»</td><td>root</td><td>Мгновенный <code>pm revoke</code></td></tr>
+          <tr><td>Переход в настройки</td><td>—</td><td>Работает на любом устройстве</td></tr>
+          <tr><td>ADB-команда</td><td>USB-отладка</td><td>Массовый отзыв у всех приложений</td></tr>
+        </tbody>
+      </table>
+      <p class="sub">Обычные базовые разрешения (микрофон, камера, звонки) Android и так позволяет
+      переключать в настройках — приложение добавляет слой контроля и удобную навигацию поверх них.</p>
+    </article>
+  </section>
+
+  <section class="card">
+    <h3>🛠 Массовый отзыв через ADB</h3>
+    <p>Выполните на компьютере — команда найдёт все приложения с <code>QUERY_ALL_PACKAGES</code> и отзовёт разрешение у каждого:</p>
+    <pre class="code-block" id="adbScript"># вставьте сюда и запустите в терминале</pre>
+    <button id="copyAdbBtn" class="btn btn-ghost">Скопировать скрипт</button>
+  </section>
+
+  <section class="card" id="releasesCard">
+    <h3>📦 Релизы</h3>
+    <div id="releasesList" class="releases-list">Загрузка…</div>
+  </section>
+
+  <section class="card">
+    <h3>🧰 Возможности сборки</h3>
+    <div class="grid-3">
+      <div class="mini">
+        <h4>GitHub Actions</h4>
+        <p>Сборка APK и тесты запускаются автоматически при каждом пуше и pull request, с отчётом по каждому шагу в сводке запуска.</p>
+      </div>
+      <div class="mini">
+        <h4>OTA с первой версии</h4>
+        <p>Приложение при старте сверяется с последним релизом GitHub Releases и предлагает обновление в один тап.</p>
+      </div>
+      <div class="mini">
+        <h4>Стабильная подпись</h4>
+        <p>Все релизы подписываются одним ключом — иначе Android не примет обновление поверх установленной версии.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span>MOBILE Permission · репозиторий <code>AlfaGideon/MOBILE-Permission</code></span>
+  <span id="buildInfo">Сборка: —</span>
+</footer>
+
+<script src="/app.js"></script>
+</body>
+</html>
