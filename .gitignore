@@ -1,0 +1,26 @@
+# Зависимости
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+build/
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Артефакты сборки
+/dist/
+app/build/
+*.apk
+*.aab
+*.keystore
+!keystore/release.keystore
+
+# Node
+node_modules/
+/web/dist/
+
+# Отчёты
+*.log

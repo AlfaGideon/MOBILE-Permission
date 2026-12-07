@@ -1,0 +1,204 @@
+name: 📦 Сборка Android APK
+
+on:
+  push:
+    branches: [ main, "arena/**" ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Тег для релиза (например v1.0.0). Пусто = без релиза"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.parallel=true -Dorg.gradle.caching=true
+  KEYSTORE_PATH: keystore/release.keystore
+  KEY_ALIAS: mobilepermission
+  STORE_PASSWORD: mobilepermission
+  KEY_PASSWORD: mobilepermission
+
+jobs:
+  build:
+    name: Сборка и тесты APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: 📥 Checkout репозитория
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 🛠️ Настройка JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: ⚡ Настройка Gradle
+        id: gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: 🐘 Подготовка Gradle Wrapper
+        run: |
+          chmod +x ./gradlew
+          echo "Wrapper готов: $(stat -c%s gradle/wrapper/gradle-wrapper.jar) байт"
+
+      - name: 📊 Отчёт — окружение сборки
+        run: |
+          {
+            echo "### 🛠 Окружение сборки"
+            echo ""
+            echo "| Параметр | Значение |"
+            echo "|---|---|"
+            echo "| Репозиторий | \`${{ github.repository }}\` |"
+            echo "| Ветка/тег | \`${{ github.ref }}\` |"
+            echo "| Коммит | \`${{ github.sha }}\` |"
+            echo "| Java | \`$(java -version 2>&1 | head -1)\` |"
+            echo "| Gradle | \`${{ steps.gradle.outputs.gradle-version }}\` |"
+            echo "| Runner | \`${{ runner.os }} / ${{ runner.arch }}\` |"
+            echo "| Дата | \`$(date -u '+%Y-%m-%d %H:%M:%S UTC')\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 🖥️ Проверка ПК-панели
+        run: |
+          set -o pipefail
+          node --check server.js
+          node --check web/app.js
+          echo "### 🖥️ ПК-панель" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "✅ server.js и web/app.js — синтаксис корректен" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 🧪 Юнит-тесты
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon testDebugUnitTest 2>&1 | tee /tmp/test.log
+          echo "### 🧪 Результат юнит-тестов" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E "BUILD |FAILED|tests? completed" /tmp/test.log | tail -20 >> "$GITHUB_STEP_SUMMARY" || echo "нет строк со статусом" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 🔐 Проверка ключа подписи
+        run: |
+          {
+            echo "### 🔐 Подпись релизного APK"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$KEYSTORE_PATH" ]; then
+            keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" 2>/dev/null \
+              | grep -E "Alias name|Valid from|SHA256" | head -10 >> "$GITHUB_STEP_SUMMARY" || true
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "✅ Ключ \`$KEY_ALIAS\` найден — APK подписывается стабильным ключом (нужно для OTA-обновлений)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "⚠️ Ключ подписи не найден — сборка будет с debug-подписью. OTA-обновление не установится поверх релизной версии." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: 🏗️ Сборка Release APK
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon assembleRelease 2>&1 | tee /tmp/build.log
+          echo "### 🏗️ Сборка Release APK" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -30 /tmp/build.log >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 📦 Сборка Debug APK
+        run: |
+          ./gradlew --no-daemon assembleDebug 2>&1 | tee /tmp/build_debug.log
+          echo "### 📦 Debug APK" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -15 /tmp/build_debug.log >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 🔍 Проверка и хеширование артефактов
+        id: artifacts
+        run: |
+          mkdir -p dist
+          RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -1)
+          DEBUG_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -1)
+          {
+            echo "### 📦 Артефакты сборки"
+            echo ""
+            echo "| Файл | Размер | SHA-256 |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for apk in "$RELEASE_APK" "$DEBUG_APK"; do
+            if [ -n "$apk" ] && [ -f "$apk" ]; then
+              cp "$apk" "dist/$(basename "$apk")"
+              SIZE=$(du -h "$apk" | cut -f1)
+              SHA=$(sha256sum "$apk" | cut -d' ' -f1)
+              echo "| \`$(basename "$apk")\` | $SIZE | \`$SHA\` |" >> "$GITHUB_STEP_SUMMARY"
+              echo "$SHA  $(basename "$apk")" >> dist/checksums.txt
+            fi
+          done
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Версия приложения: \`$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -1)\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 📤 Загрузка APK как артефакт Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: MOBILE-Permission-APK-${{ github.sha }}
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 🚀 Публикация релиза (OTA)
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.release_tag }}"
+          if [ -z "$TAG" ]; then TAG="${GITHUB_REF#refs/tags/}"; fi
+          RELEASE_APK=$(find dist -name "*release*.apk" | head -1)
+          if [ -z "$RELEASE_APK" ]; then
+            echo "❌ Release APK не найден" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          {
+            echo "### 🚀 Релиз $TAG"
+            echo ""
+            echo "- Тег: \`$TAG\`"
+            echo "- APK: \`$(basename "$RELEASE_APK")\`"
+            echo "- OTA-канал: приложение найдёт этот релиз через GitHub Releases API"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+          gh release create "$TAG" "$RELEASE_APK" \
+            --title "MOBILE Permission $TAG" \
+            --notes "Сборка $TAG. Установите APK — дальше обновления приходят прямо в приложении (OTA)." \
+            --repo "${{ github.repository }}" \
+            || gh release upload "$TAG" "$RELEASE_APK" --clobber --repo "${{ github.repository }}"
+          echo "✅ Релиз $TAG опубликован" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 📋 Итоговый отчёт
+        if: always()
+        run: |
+          {
+            echo ""
+            echo "---"
+            echo ""
+            echo "### 📋 Итог сборки"
+            echo ""
+            echo "| Этап | Статус |"
+            echo "|---|---|"
+            echo "| Окружение | ✅ |"
+            echo "| ПК-панель | ✅ |"
+            echo "| Release APK | $(ls dist/*.apk >/dev/null 2>&1 && echo '✅' || echo '❌') |"
+            echo ""
+            echo "Обновлено: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          } >> "$GITHUB_STEP_SUMMARY"

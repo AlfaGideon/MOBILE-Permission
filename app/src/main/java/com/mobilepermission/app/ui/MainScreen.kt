@@ -1,0 +1,426 @@
+package com.mobilepermission.app.ui
+
+import android.graphics.drawable.Drawable
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
+import com.mobilepermission.app.data.*
+import com.mobilepermission.app.updater.UpdateManager
+import com.mobilepermission.app.utils.AppScanner
+import com.mobilepermission.app.utils.PermissionHelper
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainScreen() {
+    val context = LocalContext.current
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var selectedApp by remember { mutableStateOf<InstalledApp?>(null) }
+    var otaRelease by remember { mutableStateOf<OtaRelease?>(null) }
+    var otaChecking by remember { mutableStateOf(false) }
+    var otaProgress by remember { mutableStateOf(-1) }
+    var otaStatus by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        isLoading = true
+        apps = AppScanner.scanInstalledApps(context)
+        isLoading = false
+        // OTA-проверка при старте (с момента первой версии)
+        otaChecking = true
+        otaRelease = UpdateManager.checkForUpdate()
+        otaChecking = false
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("MOBILE Permission") },
+                actions = {
+                    IconButton(onClick = {
+                        scope.launch {
+                            isLoading = true
+                            apps = AppScanner.scanInstalledApps(context)
+                            isLoading = false
+                        }
+                    }) { Icon(Icons.Default.Refresh, contentDescription = "Обновить") }
+                }
+            )
+        }
+    ) { padding ->
+        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+            if (otaRelease != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(8.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("Доступно обновление ${otaRelease?.tagName}", fontWeight = FontWeight.Bold)
+                        Text(otaRelease?.body?.take(200) ?: "", style = MaterialTheme.typography.bodySmall)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row {
+                            Button(onClick = {
+                                scope.launch {
+                                    otaStatus = "Скачивание..."
+                                    otaProgress = 0
+                                    val file = UpdateManager.downloadApk(context, otaRelease!!.apkUrl!!) { p ->
+                                        otaProgress = p
+                                    }
+                                    if (file != null) {
+                                        otaStatus = "Скачано. Открываю установку..."
+                                        UpdateManager.installApk(context, file)
+                                    } else {
+                                        otaStatus = "Не удалось скачать. Откройте страницу релизов."
+                                    }
+                                }
+                            }) { Text("Скачать и установить (OTA)") }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            OutlinedButton(onClick = { UpdateManager.openReleasesPage(context) }) {
+                                Text("Релизы")
+                            }
+                        }
+                        if (otaProgress >= 0) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            LinearProgressIndicator(progress = { otaProgress / 100f }, modifier = Modifier.fillMaxWidth())
+                            Text("$otaProgress%")
+                        }
+                        if (otaStatus.isNotEmpty()) Text(otaStatus)
+                    }
+                }
+            }
+            TabRow(selectedTabIndex = selectedTab) {
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Приложения") })
+                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("QUERY_ALL_PACKAGES") })
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Обновления") })
+            }
+            when (selectedTab) {
+                0 -> {
+                    if (isLoading) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    } else if (selectedApp != null) {
+                        AppDetailScreen(
+                            app = selectedApp!!,
+                            onBack = { selectedApp = null },
+                            onOpenSettings = { PermissionHelper.openAppPermissions(context, selectedApp!!.packageName) },
+                            onOpenDetails = { PermissionHelper.openAppDetails(context, selectedApp!!.packageName) },
+                            onRevokeQuery = {
+                                val ok = PermissionHelper.tryRevokeViaRoot(selectedApp!!.packageName)
+                                if (!ok) {
+                                    PermissionHelper.openAppDetails(context, selectedApp!!.packageName)
+                                }
+                            },
+                            onCopyAdb = {
+                                PermissionHelper.copyToClipboard(
+                                    context,
+                                    "ADB",
+                                    PermissionHelper.adbRevokeCommand(selectedApp!!.packageName)
+                                )
+                            }
+                        )
+                    } else {
+                        AppListScreen(
+                            apps = apps,
+                            onAppClick = { selectedApp = it }
+                        )
+                    }
+                }
+                1 -> QueryAllPackagesScreen(apps = apps, onAppClick = { selectedApp = it; selectedTab = 0 })
+                2 -> UpdateScreen(
+                    checking = otaChecking,
+                    release = otaRelease,
+                    progress = otaProgress,
+                    status = otaStatus,
+                    onCheck = {
+                        scope.launch {
+                            otaChecking = true
+                            otaRelease = UpdateManager.checkForUpdate()
+                            otaChecking = false
+                            otaStatus = if (otaRelease == null) "У вас последняя версия" else "Найдено обновление"
+                        }
+                    },
+                    onDownload = {
+                        if (otaRelease?.apkUrl != null) {
+                            scope.launch {
+                                otaStatus = "Скачивание..."
+                                otaProgress = 0
+                                val file = UpdateManager.downloadApk(context, otaRelease!!.apkUrl!!) { p -> otaProgress = p }
+                                if (file != null) {
+                                    otaStatus = "Скачано. Открываю установку..."
+                                    UpdateManager.installApk(context, file)
+                                } else {
+                                    otaStatus = "Ошибка скачивания"
+                                }
+                            }
+                        }
+                    },
+                    onOpenReleases = { UpdateManager.openReleasesPage(context) },
+                    onOpenInstallPermission = { PermissionHelper.openInstallUnknownApps(context) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun AppListScreen(apps: List<InstalledApp>, onAppClick: (InstalledApp) -> Unit) {
+    if (apps.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("Приложения не найдены")
+        }
+        return
+    }
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        items(apps) { app ->
+            val risk = riskForApp(app)
+            ListItem(
+                headlineContent = { Text(app.appName, fontWeight = FontWeight.Bold) },
+                supportingContent = {
+                    Column {
+                        Text(app.packageName, style = MaterialTheme.typography.bodySmall)
+                        Text("${app.permissions.size} разрешений • v${app.versionName ?: "?"}")
+                        if (app.hasQueryAllPackages) {
+                            Text(
+                                "⚠ QUERY_ALL_PACKAGES — видит все приложения!",
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                },
+                leadingContent = {
+                    if (app.icon != null) {
+                        AppIcon(icon = app.icon!!)
+                    } else {
+                        Icon(Icons.Default.Apps, contentDescription = null)
+                    }
+                },
+                trailingContent = {
+                    RiskBadge(risk)
+                },
+                modifier = Modifier.clickable { onAppClick(app) }
+            )
+            HorizontalDivider()
+        }
+    }
+}
+
+@Composable
+fun AppIcon(icon: Drawable) {
+    try {
+        val bitmap = icon.toBitmap()
+        Image(bitmap = bitmap.asImageBitmap(), contentDescription = null, modifier = Modifier.size(40.dp))
+    } catch (e: Exception) {
+        Icon(Icons.Default.Apps, contentDescription = null)
+    }
+}
+
+@Composable
+fun RiskBadge(risk: RiskLevel) {
+    val (label, color) = when (risk) {
+        RiskLevel.DANGER -> "!" to MaterialTheme.colorScheme.error
+        RiskLevel.WARNING -> "?" to MaterialTheme.colorScheme.tertiary
+        RiskLevel.SAFE -> "✓" to MaterialTheme.colorScheme.primary
+    }
+    Surface(
+        color = color,
+        shape = RoundedCornerShape(50),
+        modifier = Modifier.size(28.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(label, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+fun AppDetailScreen(
+    app: InstalledApp,
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenDetails: () -> Unit,
+    onRevokeQuery: () -> Unit,
+    onCopyAdb: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "Назад") }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(app.appName, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        }
+        Text(app.packageName)
+        Text("Версия: ${app.versionName ?: "?"} • Системное: ${if (app.isSystemApp) "да" else "нет"}")
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (app.hasQueryAllPackages) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text("⚠ Запрос информации обо всех пакетах (QUERY_ALL_PACKAGES)", fontWeight = FontWeight.Bold)
+                    Text(
+                        "Это разрешение позволяет приложению видеть список ВСЕХ установленных приложений. " +
+                        "Банковские приложения могут по этому списку определять наличие root, VPN, конкурентов и ограничивать функциональность — как при root-доступе.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row {
+                        Button(onClick = onRevokeQuery) { Text("Отключить") }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        OutlinedButton(onClick = onOpenDetails) { Text("Настройки приложения") }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = onCopyAdb, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Скопировать ADB-команду")
+                    }
+                    Text(
+                        "Без root Android не позволяет напрямую отзывать это разрешение — откроются настройки. " +
+                        "На root-устройстве попробуем pm revoke.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
+        Row {
+            Button(onClick = onOpenSettings) { Text("Разрешения") }
+            Spacer(modifier = Modifier.width(8.dp))
+            OutlinedButton(onClick = onOpenDetails) { Text("Детали приложения") }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Text("Все разрешения (${app.permissions.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        app.permissions.forEach { perm ->
+            val detail = describePermission(perm)
+            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(detail.shortName, fontWeight = FontWeight.Bold)
+                    Text(detail.name, style = MaterialTheme.typography.bodySmall)
+                    Text(detail.description, style = MaterialTheme.typography.bodySmall)
+                    if (detail.isDangerous) {
+                        Text("Опасное разрешение", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun QueryAllPackagesScreen(apps: List<InstalledApp>, onAppClick: (InstalledApp) -> Unit) {
+    val context = LocalContext.current
+    val offenders = remember(apps) { AppScanner.findQueryAllPackagesApps(apps) }
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("QUERY_ALL_PACKAGES", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(
+            "«Запрос информации обо всех пакетах» — разрешение, которое собирает информацию о том, какие приложения установлены на устройстве. " +
+            "Если банковскому приложению не нравится какое-то установленное приложение, оно может ограничить свою функциональность — подобно тому, как банковские приложения не дружат с root-доступом.",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text("Найдено приложений с этим разрешением: ${offenders.size}", fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(8.dp))
+        Button(onClick = { PermissionHelper.openSpecialAccessAllApps(context) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Открыть «Специальный доступ» для отключения")
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            "Как отключить: Настройки → Приложения → Специальный доступ → «Видеть все приложения» / «Запрос информации обо всех пакетах» → выберите приложение → Отклонить. " +
+            "На Android 11+ это делается в App info → Permissions, либо через ADB: pm revoke <package> android.permission.QUERY_ALL_PACKAGES",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        offenders.forEach { app ->
+            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { onAppClick(app) }) {
+                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (app.icon != null) AppIcon(icon = app.icon!!)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(app.appName, fontWeight = FontWeight.Bold)
+                        Text(app.packageName, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+        if (offenders.isEmpty()) {
+            Text("Таких приложений не найдено — отлично!")
+        }
+    }
+}
+
+@Composable
+fun UpdateScreen(
+    checking: Boolean,
+    release: OtaRelease?,
+    progress: Int,
+    status: String,
+    onCheck: () -> Unit,
+    onDownload: () -> Unit,
+    onOpenReleases: () -> Unit,
+    onOpenInstallPermission: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("Обновление по воздуху (OTA)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(
+            "С момента первой версии приложение проверяет GitHub Releases и обновляется прямо в приложении. " +
+            "Источник: github.com/AlfaGideon/MOBILE-Permission/releases",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Button(onClick = onCheck, enabled = !checking, modifier = Modifier.fillMaxWidth()) {
+            Text(if (checking) "Проверка..." else "Проверить обновления")
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(onClick = onOpenInstallPermission, modifier = Modifier.fillMaxWidth()) {
+            Text("Разрешить установку обновлений")
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(onClick = onOpenReleases, modifier = Modifier.fillMaxWidth()) {
+            Text("Открыть страницу релизов")
+        }
+        if (release != null) {
+            Spacer(modifier = Modifier.height(16.dp))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text("Новая версия: ${release.tagName}", fontWeight = FontWeight.Bold)
+                    Text(release.body.take(500))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(onClick = onDownload) { Text("Скачать APK и установить") }
+                }
+            }
+        }
+        if (progress >= 0) {
+            Spacer(modifier = Modifier.height(12.dp))
+            LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+            Text("$progress%")
+        }
+        if (status.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(status)
+        }
+    }
+}

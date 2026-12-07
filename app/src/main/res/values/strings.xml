@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">MOBILE Permission</string>
+    <string name="ota_check_url">https://api.github.com/repos/AlfaGideon/MOBILE-Permission/releases/latest</string>
+    <string name="ota_repo">AlfaGideon/MOBILE-Permission</string>
+</resources>
