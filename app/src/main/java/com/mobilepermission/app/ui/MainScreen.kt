@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -111,6 +112,31 @@ fun MainScreen() {
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("QUERY_ALL_PACKAGES") })
                 Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Обновления") })
             }
+            if (apps.isNotEmpty() && selectedTab == 0 && selectedApp == null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    RiskCounter(
+                        label = "Всего",
+                        value = apps.size,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    RiskCounter(
+                        label = "Опасно",
+                        value = apps.count { riskForApp(it) == RiskLevel.DANGER },
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f)
+                    )
+                    RiskCounter(
+                        label = "Внимание",
+                        value = apps.count { riskForApp(it) == RiskLevel.WARNING },
+                        color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
             when (selectedTab) {
                 0 -> {
                     if (isLoading) {
@@ -127,6 +153,12 @@ fun MainScreen() {
                                 val ok = PermissionHelper.tryRevokeViaRoot(selectedApp!!.packageName)
                                 if (!ok) {
                                     PermissionHelper.openAppDetails(context, selectedApp!!.packageName)
+                                }
+                            },
+                            onGrantQuery = {
+                                val ok = PermissionHelper.tryGrantViaRoot(selectedApp!!.packageName)
+                                if (!ok) {
+                                    PermissionHelper.openAppPermissions(context, selectedApp!!.packageName)
                                 }
                             },
                             onCopyAdb = {
@@ -189,8 +221,53 @@ fun AppListScreen(apps: List<InstalledApp>, onAppClick: (InstalledApp) -> Unit) 
         }
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        items(apps) { app ->
+    var query by remember { mutableStateOf("") }
+    var onlyRisky by remember { mutableStateOf(false) }
+
+    val filtered = remember(apps, query, onlyRisky) {
+        apps.filter { app ->
+            val matchesText = query.isBlank() ||
+                app.appName.contains(query, ignoreCase = true) ||
+                app.packageName.contains(query, ignoreCase = true)
+            val matchesRisk = !onlyRisky || riskForApp(app) != RiskLevel.SAFE
+            matchesText && matchesRisk
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            placeholder = { Text("Поиск по названию или package") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            singleLine = true
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = onlyRisky,
+                onClick = { onlyRisky = !onlyRisky },
+                label = { Text("Только с риском") }
+            )
+            Text(
+                "Найдено: ${filtered.size} из ${apps.size}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        if (filtered.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Ничего не найдено")
+            }
+            return@Column
+        }
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+        items(filtered) { app ->
             val risk = riskForApp(app)
             ListItem(
                 headlineContent = { Text(app.appName, fontWeight = FontWeight.Bold) },
@@ -220,6 +297,23 @@ fun AppListScreen(apps: List<InstalledApp>, onAppClick: (InstalledApp) -> Unit) 
                 modifier = Modifier.clickable { onAppClick(app) }
             )
             HorizontalDivider()
+        }
+        }
+    }
+}
+
+@Composable
+fun RiskCounter(label: String, value: Int, color: Color, modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = color.copy(alpha = 0.12f))
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp).fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("$value", style = MaterialTheme.typography.titleLarge, color = color, fontWeight = FontWeight.Bold)
+            Text(label, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -267,6 +361,7 @@ fun AppDetailScreen(
     onOpenSettings: () -> Unit,
     onOpenDetails: () -> Unit,
     onRevokeQuery: () -> Unit,
+    onGrantQuery: () -> Unit,
     onCopyAdb: () -> Unit
 ) {
     Column(
@@ -297,7 +392,13 @@ fun AppDetailScreen(
                     Row {
                         Button(onClick = onRevokeQuery) { Text("Отключить") }
                         Spacer(modifier = Modifier.width(8.dp))
-                        OutlinedButton(onClick = onOpenDetails) { Text("Настройки приложения") }
+                        OutlinedButton(onClick = onGrantQuery) { Text("Включить") }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row {
+                        OutlinedButton(onClick = onOpenDetails, modifier = Modifier.weight(1f)) {
+                            Text("Настройки приложения")
+                        }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(onClick = onCopyAdb, modifier = Modifier.fillMaxWidth()) {
@@ -306,8 +407,8 @@ fun AppDetailScreen(
                         Text("Скопировать ADB-команду")
                     }
                     Text(
-                        "Без root Android не позволяет напрямую отзывать это разрешение — откроются настройки. " +
-                        "На root-устройстве попробуем pm revoke.",
+                        "Без root Android не позволяет напрямую отзывать или выдавать это разрешение — " +
+                        "откроются настройки. На root-устройстве выполняется pm revoke / pm grant.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }

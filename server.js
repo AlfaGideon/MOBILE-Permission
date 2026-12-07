@@ -47,7 +47,7 @@ const DOCS_DIR = path.join(__dirname, "docs");
 const DIST_DIR = path.join(__dirname, "dist");
 const APK_DIR = path.join(__dirname, "apk");
 const CACHE_DIR = path.join(__dirname, ".cache");
-const APP_VERSION = "1.0.0";
+const APP_VERSION = "1.0.1";
 const APK_BRANCH = process.env.APK_BRANCH || "apk-dist";
 
 const MIME = {
@@ -143,6 +143,15 @@ function versionOf(name) {
   const m = String(name).match(/(\d+)\.(\d+)\.(\d+)/);
   if (!m) return 0;
   return Number(m[1]) * 1000000 + Number(m[2]) * 1000 + Number(m[3]);
+}
+
+/** SHA-256 файла — для проверки целостности скачанного APK. */
+function sha256File(file) {
+  try {
+    return require("crypto").createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  } catch (e) {
+    return "";
+  }
 }
 
 /** Скачивает файл и кладёт в локальный кеш. */
@@ -342,6 +351,7 @@ const server = http.createServer(async (req, res) => {
         url: "/download/apk",
         filename: apk.name,
         size: apk.size,
+        sha256: sha256File(apk.file),
         source: apk.source,
       });
       return;
