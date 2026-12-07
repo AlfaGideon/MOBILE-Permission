@@ -162,6 +162,35 @@ jobs:
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "Версия приложения: \`$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -1)\`" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: ✅ Верификация подписи APK
+        run: |
+          RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -1)
+          {
+            echo "### ✅ Верификация подписи"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$RELEASE_APK" ]; then
+            echo "⚠️ Release APK не найден" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "⚠️ apksigner не найден в build-tools" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          "$APKSIGNER" verify --verbose --print-certs "$RELEASE_APK" > /tmp/signature.txt 2>&1 || true
+          if grep -q "Verified" /tmp/signature.txt; then
+            grep -E "Verified using|Signer #1 certificate SHA-256" /tmp/signature.txt | head -8 >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "✅ Подпись валидна — обновление по воздуху примет этот APK." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "❌ Подпись не прошла проверку:" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            cat /tmp/signature.txt >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
       - name: 📤 Загрузка APK как артефакт Actions
         uses: actions/upload-artifact@v4
         with:
@@ -169,6 +198,27 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: 🗂 Публикация APK в ветку apk-dist
+        run: |
+          set -e
+          rm -rf /tmp/apk-dist
+          mkdir -p /tmp/apk-dist
+          cp dist/*.apk /tmp/apk-dist/ 2>/dev/null || true
+          cd /tmp/apk-dist
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "APK build ${{ github.sha }}" || exit 0
+          git push --force \
+            "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
+            HEAD:refs/heads/apk-dist
+          {
+            echo "### 🗂 Ветка apk-dist"
+            echo ""
+            echo "APK опубликован в ветку \`apk-dist\` — ПК-панель забирает его через GitHub API."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: 🚀 Публикация релиза (OTA)
         if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''

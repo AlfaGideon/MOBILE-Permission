@@ -44,7 +44,10 @@ const HOST = process.env.HOST || "0.0.0.0";
 const REPO = process.env.GITHUB_REPO || "AlfaGideon/MOBILE-Permission";
 const WEB_DIR = path.join(__dirname, "web");
 const DOCS_DIR = path.join(__dirname, "docs");
+const DIST_DIR = path.join(__dirname, "dist");
+const CACHE_DIR = path.join(__dirname, ".cache");
 const APP_VERSION = "1.0.0";
+const APK_BRANCH = process.env.APK_BRANCH || "apk-dist";
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -59,6 +62,103 @@ const MIME = {
 };
 
 let releasesCache = { at: 0, data: null };
+let apkCache = { at: 0, file: null, name: null };
+
+/**
+ * Ищет APK для раздачи. Порядок источников:
+ *   1) локальная папка dist/ — если сборка выполнялась на этой же машине;
+ *   2) релиз GitHub Releases — основной канал OTA;
+ *   3) ветка apk-dist через GitHub API — запасной канал, работает даже там,
+ *      где CDN релизов недоступен.
+ */
+async function resolveApk() {
+  if (apkCache.file && Date.now() - apkCache.at < 60000 && fs.existsSync(apkCache.file)) {
+    return { file: apkCache.file, name: apkCache.name, size: fs.statSync(apkCache.file).size, source: "cache" };
+  }
+
+  // 1) локальная сборка
+  try {
+    if (fs.existsSync(DIST_DIR)) {
+      const local = fs.readdirSync(DIST_DIR).filter((f) => f.endsWith(".apk"));
+      if (local.length) {
+        const file = path.join(DIST_DIR, local.find((f) => f.includes("release")) || local[0]);
+        apkCache = { at: Date.now(), file, name: path.basename(file) };
+        return { file, name: path.basename(file), size: fs.statSync(file).size, source: "local" };
+      }
+    }
+  } catch (e) {
+    /* игнорируем */
+  }
+
+  // 2) релиз GitHub
+  try {
+    const data = await getReleases();
+    if (data.latest && data.latest.apkUrl) {
+      const name = data.latest.apkName || "MOBILE-Permission.apk";
+      const file = await downloadToCache(data.latest.apkUrl, name);
+      if (file) {
+        apkCache = { at: Date.now(), file, name };
+        return { file, name, size: fs.statSync(file).size, source: "release" };
+      }
+    }
+  } catch (e) {
+    console.warn("[apk] релиз недоступен:", e.message);
+  }
+
+  // 3) ветка apk-dist через GitHub API
+  try {
+    const file = await fetchFromBranch(APK_BRANCH);
+    if (file) {
+      const name = path.basename(file);
+      apkCache = { at: Date.now(), file, name };
+      return { file, name, size: fs.statSync(file).size, source: "branch" };
+    }
+  } catch (e) {
+    console.warn("[apk] ветка недоступна:", e.message);
+  }
+
+  return null;
+}
+
+/** Скачивает файл и кладёт в локальный кеш. */
+async function downloadToCache(url, name) {
+  try {
+    const stream = await httpsStream(url);
+    fs.mkdirSync(CACHE_DIR, { recursive: true });
+    const file = path.join(CACHE_DIR, name);
+    await new Promise((resolve, reject) => {
+      const out = fs.createWriteStream(file);
+      stream.pipe(out);
+      out.on("finish", resolve);
+      out.on("error", reject);
+    });
+    return file;
+  } catch (e) {
+    console.warn("[apk] не удалось скачать:", e.message);
+    return null;
+  }
+}
+
+/** Достаёт APK из ветки через GitHub API (trees + blobs). */
+async function fetchFromBranch(branch) {
+  const tree = JSON.parse(
+    (await fetchJson(`https://api.github.com/repos/${REPO}/git/trees/${encodeURIComponent(branch)}?recursive=1`)).toString("utf8")
+  );
+  const entry = (tree.tree || []).find(
+    (t) => t.type === "blob" && /\.apk$/i.test(t.path || "")
+  );
+  if (!entry) return null;
+
+  const blob = JSON.parse(
+    (await fetchJson(`https://api.github.com/repos/${REPO}/git/blobs/${entry.sha}`)).toString("utf8")
+  );
+  if (!blob.content || blob.encoding !== "base64") return null;
+
+  fs.mkdirSync(CACHE_DIR, { recursive: true });
+  const file = path.join(CACHE_DIR, path.basename(entry.path));
+  fs.writeFileSync(file, Buffer.from(blob.content, "base64"));
+  return file;
+}
 
 function fetchJson(url) {
   return new Promise((resolve, reject) => {
@@ -203,38 +303,37 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/api/apk") {
-      const data = await getReleases();
-      if (!data.latest || !data.latest.apkUrl) {
-        sendJson(res, 404, { error: "APK ещё не собран. Запустите GitHub Actions workflow «Сборка Android APK»." });
+      const apk = await resolveApk();
+      if (!apk) {
+        sendJson(res, 404, {
+          error: "APK ещё не собран. Запустите GitHub Actions workflow «Сборка Android APK».",
+        });
         return;
       }
       sendJson(res, 200, {
-        url: data.latest.apkUrl,
-        filename: data.latest.apkName,
-        size: data.latest.apkSize,
-        tag: data.latest.tag_name,
+        url: "/download/apk",
+        filename: apk.name,
+        size: apk.size,
+        source: apk.source,
       });
       return;
     }
 
     if (pathname === "/download/apk") {
-      const data = await getReleases();
-      if (!data.latest || !data.latest.apkUrl) {
+      const apk = await resolveApk();
+      if (!apk) {
         res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
         res.end("APK ещё не собран");
         return;
       }
-      const filename = data.latest.apkName || "MOBILE-Permission.apk";
-      const upstream = await httpsStream(data.latest.apkUrl);
-
-      const headers = {
+      const stat = fs.statSync(apk.file);
+      res.writeHead(200, {
         "Content-Type": "application/vnd.android.package-archive",
-        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Content-Disposition": `attachment; filename="${apk.name}"`,
+        "Content-Length": stat.size,
         "Cache-Control": "no-store",
-      };
-      if (upstream.headers["content-length"]) headers["Content-Length"] = upstream.headers["content-length"];
-      res.writeHead(200, headers);
-      upstream.pipe(res);
+      });
+      fs.createReadStream(apk.file).pipe(res);
       return;
     }
 
