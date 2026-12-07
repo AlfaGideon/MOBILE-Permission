@@ -26,8 +26,10 @@ import com.mobilepermission.app.utils.PermissionHelper
 fun AllPermissionsScreen(
     permissions: List<AppPermission>,
     onAction: (packageName: String, permission: String, grant: Boolean) -> Unit,
+    onInspect: (packageName: String, permission: String) -> Unit,
     onCopyAdb: (packageName: String, permission: String, grant: Boolean) -> Unit,
-    onOpenApp: (packageName: String) -> Unit
+    onOpenApp: (packageName: String) -> Unit,
+    onOpenPermissionSettings: (packageName: String, permission: String) -> Unit
 ) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
@@ -166,7 +168,9 @@ fun AllPermissionsScreen(
                             granted = row.granted,
                             onRevoke = { onAction(row.packageName, row.permission, false) },
                             onGrant = { onAction(row.packageName, row.permission, true) },
-                            onCopyAdb = { onCopyAdb(row.packageName, row.permission, row.granted) }
+                            onInspect = { onInspect(row.packageName, row.permission) },
+                            onCopyAdb = { onCopyAdb(row.packageName, row.permission, row.granted) },
+                            onOpenSettings = { onOpenPermissionSettings(row.packageName, row.permission) }
                         )
                     }
                     Row(

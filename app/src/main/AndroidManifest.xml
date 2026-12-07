@@ -13,6 +13,9 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
+    <!-- Shizuku: разрешение использовать API, которое выдаёт менеджер Shizuku -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+
     <!-- Для чтения списка пакетов на Android 11+ -->
     <queries>
         <intent>
@@ -48,6 +51,23 @@
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
+        </provider>
+
+        <!--
+            Shizuku provider: через него сервер Shizuku (запущенный по ADB/Wi-Fi)
+            передаёт нашему приложению binder с правами shell — без root.
+            authority уникален для каждого applicationId, поэтому вариант
+            .debug не конфликтует с релизной сборкой.
+        -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL">
+            <meta-data
+                android:name="moe.shizuku.client.V3_SUPPORT"
+                android:value="true" />
         </provider>
 
     </application>

@@ -11,8 +11,8 @@ android {
         applicationId = "com.mobilepermission.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -63,6 +63,8 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        // Нужен для генерации IShizukuService/IRemoteProcess из AIDL-контракта Shizuku
+        aidl = true
     }
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.14"
@@ -94,6 +96,15 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
+
+    // Shizuku — доступ с правами shell (uid 2000) БЕЗ root.
+    // Нужен, чтобы отзывать разрешения, которые Android не даёт трогать
+    // обычному приложению (AppOps, точные будильники, батарея, спец. доступ).
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+    // AIDL-контракт Shizuku (IShizukuService / IRemoteProcess): через него
+    // приложение запускает команды с правами shell (uid 2000), без root.
+    implementation("dev.rikka.shizuku:aidl:13.1.5")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.5")
