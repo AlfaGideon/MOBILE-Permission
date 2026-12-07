@@ -16,6 +16,7 @@ on:
 permissions:
   contents: write
   actions: read
+  issues: write
 
 concurrency:
   group: apk-${{ github.ref }}
@@ -82,6 +83,26 @@ jobs:
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "✅ server.js и web/app.js — синтаксис корректен" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: 📦 Сборка Debug APK
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon assembleDebug 2>&1 | tee /tmp/build_debug.log
+          echo "### 📦 Debug APK" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -40 /tmp/build_debug.log >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 🏗️ Сборка Release APK
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon assembleRelease 2>&1 | tee /tmp/build.log
+          echo "### 🏗️ Сборка Release APK" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -40 /tmp/build.log >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
       - name: 🧪 Юнит-тесты
         run: |
           set -o pipefail
@@ -106,25 +127,6 @@ jobs:
           else
             echo "⚠️ Ключ подписи не найден — сборка будет с debug-подписью. OTA-обновление не установится поверх релизной версии." >> "$GITHUB_STEP_SUMMARY"
           fi
-
-      - name: 🏗️ Сборка Release APK
-        run: |
-          set -o pipefail
-          ./gradlew --no-daemon assembleRelease 2>&1 | tee /tmp/build.log
-          echo "### 🏗️ Сборка Release APK" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          tail -30 /tmp/build.log >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-
-      - name: 📦 Сборка Debug APK
-        run: |
-          ./gradlew --no-daemon assembleDebug 2>&1 | tee /tmp/build_debug.log
-          echo "### 📦 Debug APK" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          tail -15 /tmp/build_debug.log >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: 🔍 Проверка и хеширование артефактов
         id: artifacts
@@ -185,6 +187,47 @@ jobs:
             || gh release upload "$TAG" "$RELEASE_APK" --clobber --repo "${{ github.repository }}"
           echo "✅ Релиз $TAG опубликован" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: 🩺 Диагностика при ошибке
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "### 🩺 Диагностика" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### 🩺 Диагностика сборки"
+            echo ""
+            echo "**Коммит:** \`${{ github.sha }}\`  "
+            echo "**Ветка:** \`${{ github.ref }}\`  "
+            echo "**Run:** ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+          BODY=$(mktemp)
+          {
+            echo "### Ошибка сборки"
+            echo ""
+            echo "Коммит: \`${{ github.sha }}\`"
+            echo ""
+            echo '```'
+            for f in /tmp/build_debug.log /tmp/build.log /tmp/test.log; do
+              if [ -f "$f" ]; then
+                echo "=== $f ==="
+                tail -120 "$f"
+                echo ""
+              fi
+            done
+            echo '```'
+          } > "$BODY"
+          gh issue create \
+            --repo "${{ github.repository }}" \
+            --title "🩺 Сборка упала: ${{ github.ref_name }} @ ${GITHUB_SHA:0:7}" \
+            --body-file "$BODY" \
+            --label "build-failure" 2>/dev/null \
+            || gh issue create \
+            --repo "${{ github.repository }}" \
+            --title "🩺 Сборка упала: ${{ github.ref_name }} @ ${GITHUB_SHA:0:7}" \
+            --body-file "$BODY" || true
+
       - name: 📋 Итоговый отчёт
         if: always()
         run: |
@@ -198,7 +241,8 @@ jobs:
             echo "|---|---|"
             echo "| Окружение | ✅ |"
             echo "| ПК-панель | ✅ |"
-            echo "| Release APK | $(ls dist/*.apk >/dev/null 2>&1 && echo '✅' || echo '❌') |"
+            echo "| Debug APK | $(ls dist/*debug*.apk >/dev/null 2>&1 && echo '✅' || echo '❌') |"
+            echo "| Release APK | $(ls dist/*release*.apk >/dev/null 2>&1 && echo '✅' || echo '❌') |"
             echo ""
             echo "Обновлено: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
           } >> "$GITHUB_STEP_SUMMARY"
