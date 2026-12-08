@@ -59,7 +59,7 @@ object AppScanner {
                         // Install-time разрешения выдаются при установке, и
                         // requestedPermissionsFlags их состояние не отражает —
                         // платформа сообщает о нём только через checkPermission.
-                        isInstallTimeGranted(pm, pkg, perm, pkgInfo.applicationInfo?.uid)
+                        isInstallTimeGranted(pm, pkg, perm)
                     }
                     if (isGranted) granted.add(perm) else denied.add(perm)
                 }
@@ -117,21 +117,20 @@ object AppScanner {
      * Для уровня NORMAL ответ всегда «выдано»: такие разрешения платформа
      * выдаёт автоматически, и пользователь их не отзывает. Для остальных
      * (signature, internal) состояние спрашивается у платформы через
-     * checkPermission по uid — только она знает, выдано ли разрешение.
+     * PackageManager.checkPermission — только она знает, выдано ли разрешение
+     * в текущем пользователе (AOSP ApplicationPackageManager.checkPermission
+     * подставляет user вызывающего процесса).
      */
     private fun isInstallTimeGranted(
         pm: PackageManager,
         packageName: String,
-        permission: String,
-        uid: Int?
+        permission: String
     ): Boolean {
         if (baseProtectionLevel(pm, permission) == PermissionInfo.PROTECTION_NORMAL) {
             return true
         }
-        val target = uid ?: return true
         return try {
-            pm.checkPermission(permission, packageName, target) ==
-                PackageManager.PERMISSION_GRANTED
+            pm.checkPermission(permission, packageName) == PackageManager.PERMISSION_GRANTED
         } catch (e: Exception) {
             true
         }

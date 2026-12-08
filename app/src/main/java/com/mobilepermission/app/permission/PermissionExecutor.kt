@@ -3,6 +3,7 @@ package com.mobilepermission.app.permission
 import android.content.Context
 import com.mobilepermission.app.data.PermissionKind
 import com.mobilepermission.app.data.describePermission
+import com.mobilepermission.app.data.title
 import com.mobilepermission.app.updater.CommandRunner
 import com.mobilepermission.app.utils.PermissionHelper
 
