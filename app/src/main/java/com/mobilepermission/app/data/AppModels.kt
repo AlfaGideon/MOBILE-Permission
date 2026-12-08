@@ -26,6 +26,30 @@ data class InstalledApp(
 
     /** Разрешение выдано по согласию (runtime) — его можно отозвать. */
     fun isRuntime(permission: String): Boolean = permission in runtimePermissions
+
+    /**
+     * Заменяет состояние разрешений на подтверждённое платформой.
+     *
+     * Нужно сразу после операции: клиентский кэш PackageManager
+     * инвалидируется не мгновенно, поэтому повторное сканирование могло бы
+     * вернуть старое состояние и показать «выдано» у только что отозванного
+     * разрешения. Подтверждённые значения приходят из `dumpsys package`.
+     */
+    fun withVerifiedGrants(verified: Map<String, Boolean>): InstalledApp {
+        if (verified.isEmpty()) return this
+        val granted = grantedPermissions.toMutableSet()
+        val denied = deniedPermissions.toMutableSet()
+        for ((permission, isGranted) in verified) {
+            if (isGranted) {
+                granted.add(permission)
+                denied.remove(permission)
+            } else {
+                denied.add(permission)
+                granted.remove(permission)
+            }
+        }
+        return copy(grantedPermissions = granted, deniedPermissions = denied)
+    }
 }
 
 /** Одна строка глобального списка разрешений: приложение + конкретный параметр. */

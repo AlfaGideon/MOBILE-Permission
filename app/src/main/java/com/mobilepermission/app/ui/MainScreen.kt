@@ -24,6 +24,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.mobilepermission.app.data.*
+import com.mobilepermission.app.permission.AppStateResult
+import com.mobilepermission.app.permission.PermissionActionResult
+import com.mobilepermission.app.permission.PermissionExecutor
 import com.mobilepermission.app.updater.CommandRunner
 import com.mobilepermission.app.updater.UpdateManager
 import com.mobilepermission.app.utils.AppScanner
@@ -45,12 +48,16 @@ fun MainScreen() {
     var otaProgress by remember { mutableStateOf(-1) }
     var otaStatus by remember { mutableStateOf("") }
     var actionResult by remember { mutableStateOf("") }
+    /** Идёт операция с проверкой результата — повторные нажатия блокируются. */
+    var actionBusy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         isLoading = true
         apps = AppScanner.scanInstalledApps(context)
         isLoading = false
+        // Активный пользователь нужен для команд с --user и ручных ADB-команд.
+        scope.launch { PermissionExecutor.activeUser(context) }
         // OTA-проверка при старте (с момента первой версии)
         otaChecking = true
         otaRelease = UpdateManager.checkForUpdate()
@@ -117,6 +124,9 @@ fun MainScreen() {
                         if (otaStatus.isNotEmpty()) Text(otaStatus)
                     }
                 }
+            }
+            if (actionBusy) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
             if (actionResult.isNotEmpty()) {
                 Card(
@@ -191,22 +201,28 @@ fun MainScreen() {
                             onPermissionAction = { permission, grant ->
                                 val pkg = selectedApp!!.packageName
                                 val isRuntime = selectedApp!!.isRuntime(permission)
-                                val command = if (grant) {
-                                    PermissionHelper.grantCommand(pkg, permission, isRuntime)
-                                } else {
-                                    PermissionHelper.revokeCommand(pkg, permission, isRuntime)
-                                }
-                                if (command == null) {
+                                val detail = describePermission(permission, isRuntime)
+                                if (!detail.kind.supportsShellCommand) {
                                     // Отозвать нельзя — ведём на экран, где есть переключатель
                                     PermissionHelper.openPermissionSettings(context, pkg, permission)
                                 } else {
                                     scope.launch {
-                                        val result = CommandRunner.run(context, command)
-                                        val title = "${if (grant) "Выдано" else "Отозвано"} (${result.source})"
-                                        actionResult = "$title:\n${result.output}"
-                                        Toast.makeText(context, title, Toast.LENGTH_SHORT).show()
-                                        apps = AppScanner.scanInstalledApps(context)
-                                        selectedApp = apps.firstOrNull { it.packageName == pkg }
+                                        if (actionBusy) return@launch
+                                        actionBusy = true
+                                        try {
+                                            val result = PermissionExecutor.perform(
+                                                context, pkg, permission, grant, isRuntime
+                                            )
+                                            actionResult = formatActionResult(result)
+                                            Toast.makeText(context, result.title, Toast.LENGTH_SHORT).show()
+                                            // Состояние берём из подтверждения платформы:
+                                            // кэш PackageManager обновляется не сразу,
+                                            // и повторное сканирование вернуло бы старое.
+                                            apps = applyVerifiedGrants(apps, pkg, result.verifiedGrants)
+                                            selectedApp = apps.firstOrNull { it.packageName == pkg }
+                                        } finally {
+                                            actionBusy = false
+                                        }
                                     }
                                 }
                             },
@@ -227,7 +243,11 @@ fun MainScreen() {
                                     context,
                                     "ADB",
                                     PermissionHelper.adbCommandFor(
-                                        pkg, permission, granted, selectedApp!!.isRuntime(permission)
+                                        pkg,
+                                        permission,
+                                        granted,
+                                        selectedApp!!.isRuntime(permission),
+                                        PermissionExecutor.lastKnownUserId
                                     )
                                 )
                             },
@@ -248,20 +268,26 @@ fun MainScreen() {
                             onToggleAppEnabled = {
                                 val pkg = selectedApp!!.packageName
                                 val wasEnabled = selectedApp!!.isEnabled
-                                val command = if (wasEnabled) {
-                                    PermissionHelper.disableAppCommand(pkg)
-                                } else {
-                                    PermissionHelper.enableAppCommand(pkg)
-                                }
                                 scope.launch {
-                                    val result = CommandRunner.run(context, command)
-                                    actionResult = (if (wasEnabled) {
-                                        "Приложение отключено"
-                                    } else {
-                                        "Приложение включено"
-                                    }) + " (${result.source}):\n${result.output}"
-                                    apps = AppScanner.scanInstalledApps(context)
-                                    selectedApp = apps.firstOrNull { it.packageName == pkg }
+                                    if (actionBusy) return@launch
+                                    actionBusy = true
+                                    try {
+                                        val result = PermissionExecutor.performAppEnabled(
+                                            context, pkg, enable = !wasEnabled
+                                        )
+                                        actionResult = formatAppStateResult(result)
+                                        Toast.makeText(context, result.title, Toast.LENGTH_SHORT).show()
+                                        apps = apps.map {
+                                            if (it.packageName == pkg) {
+                                                it.copy(isEnabled = result.enabled ?: it.isEnabled)
+                                            } else {
+                                                it
+                                            }
+                                        }
+                                        selectedApp = apps.firstOrNull { it.packageName == pkg }
+                                    } finally {
+                                        actionBusy = false
+                                    }
                                 }
                             }
                         )
@@ -276,20 +302,25 @@ fun MainScreen() {
                 2 -> AllPermissionsScreen(
                     permissions = remember(apps) { AppScanner.collectAllPermissions(apps) },
                     onAction = { packageName, permission, grant, isRuntime ->
-                        val command = if (grant) {
-                            PermissionHelper.grantCommand(packageName, permission, isRuntime)
-                        } else {
-                            PermissionHelper.revokeCommand(packageName, permission, isRuntime)
-                        }
-                        if (command == null) {
+                        val detail = describePermission(permission, isRuntime)
+                        if (!detail.kind.supportsShellCommand) {
                             PermissionHelper.openPermissionSettings(context, packageName, permission)
                         } else {
                             scope.launch {
-                                val result = CommandRunner.run(context, command)
-                                val title = "${if (grant) "Выдано" else "Отозвано"} (${result.source})"
-                                actionResult = "$title:\n${result.output}"
-                                Toast.makeText(context, title, Toast.LENGTH_SHORT).show()
-                                apps = AppScanner.scanInstalledApps(context)
+                                if (actionBusy) return@launch
+                                actionBusy = true
+                                try {
+                                    val result = PermissionExecutor.perform(
+                                        context, packageName, permission, grant, isRuntime
+                                    )
+                                    actionResult = formatActionResult(result)
+                                    Toast.makeText(context, result.title, Toast.LENGTH_SHORT).show()
+                                    apps = applyVerifiedGrants(
+                                        apps, packageName, result.verifiedGrants
+                                    )
+                                } finally {
+                                    actionBusy = false
+                                }
                             }
                         }
                     },
@@ -304,7 +335,13 @@ fun MainScreen() {
                         PermissionHelper.copyToClipboard(
                             context,
                             "ADB",
-                            PermissionHelper.adbCommandFor(packageName, permission, granted, isRuntime)
+                            PermissionHelper.adbCommandFor(
+                                packageName,
+                                permission,
+                                granted,
+                                isRuntime,
+                                PermissionExecutor.lastKnownUserId
+                            )
                         )
                     },
                     onOpenApp = { packageName ->
@@ -844,5 +881,43 @@ fun UpdateScreen(
             Spacer(modifier = Modifier.height(8.dp))
             Text(status)
         }
+    }
+}
+
+
+/**
+ * Применяет подтверждённое платформой состояние разрешений к списку приложений.
+ *
+ * Кэш PackageManager инвалидируется не сразу после `pm grant/revoke`,
+ * поэтому повторное сканирование могло бы вернуть старое состояние.
+ */
+private fun applyVerifiedGrants(
+    apps: List<InstalledApp>,
+    packageName: String,
+    verified: Map<String, Boolean>
+): List<InstalledApp> =
+    if (verified.isEmpty()) {
+        apps
+    } else {
+        apps.map { if (it.packageName == packageName) it.withVerifiedGrants(verified) else it }
+    }
+
+/** Текст результата операции над разрешением. */
+private fun formatActionResult(result: PermissionActionResult): String = buildString {
+    appendLine(result.title)
+    appendLine(result.message)
+    if (result.details.isNotEmpty()) {
+        appendLine()
+        append(result.details)
+    }
+}
+
+/** Текст результата включения/отключения приложения. */
+private fun formatAppStateResult(result: AppStateResult): String = buildString {
+    appendLine(result.title)
+    appendLine(result.message)
+    if (result.details.isNotEmpty()) {
+        appendLine()
+        append(result.details)
     }
 }
