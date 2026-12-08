@@ -144,39 +144,124 @@ object PermissionHelper {
      * Для QUERY_ALL_PACKAGES возвращается null намеренно: это не runtime-разрешение,
      * платформа отклоняет `pm revoke` с ошибкой «is not a changeable permission type»,
      * а режим AppOps на видимость пакетов не влияет.
+     *
+     * @param userId активный пользователь. Без него `pm` и `appops` работают
+     *   с user 0 — на устройстве с рабочим профилем это означает отзыв
+     *   разрешения не у того пользователя. Поэтому активный пользователь
+     *   передаётся явно.
      */
-    fun revokeCommand(packageName: String, permission: String, isRuntime: Boolean = false): String? {
+    fun revokeCommand(
+        packageName: String,
+        permission: String,
+        isRuntime: Boolean = false,
+        userId: Int? = null
+    ): String? {
         val detail = describePermission(permission, isRuntime)
         return when (detail.kind) {
-            PermissionKind.RUNTIME -> "pm revoke $packageName $permission"
-            PermissionKind.APP_OP -> detail.appOp?.let { "appops set $packageName $it ignore" }
-            PermissionKind.BATTERY -> "cmd deviceidle whitelist -pkg $packageName"
-            PermissionKind.SPECIAL_ACCESS, PermissionKind.MANIFEST, PermissionKind.NORMAL -> null
-        }
-    }
-
-    /** Команда, которая возвращает разрешение. */
-    fun grantCommand(packageName: String, permission: String, isRuntime: Boolean = false): String? {
-        val detail = describePermission(permission, isRuntime)
-        return when (detail.kind) {
-            PermissionKind.RUNTIME -> "pm grant $packageName $permission"
-            PermissionKind.APP_OP -> detail.appOp?.let { "appops set $packageName $it allow" }
-            PermissionKind.BATTERY -> "cmd deviceidle whitelist +pkg $packageName"
+            PermissionKind.RUNTIME -> "pm revoke${userOption(userId)} $packageName $permission"
+            PermissionKind.APP_OP -> detail.appOp?.let {
+                appOpCommand(packageName, it, grant = false, userId = userId)
+            }
+            PermissionKind.BATTERY -> batteryCommand(packageName, grant = false)
             PermissionKind.SPECIAL_ACCESS, PermissionKind.MANIFEST, PermissionKind.NORMAL -> null
         }
     }
 
     /**
+     * Команда, которая возвращает разрешение.
+     *
+     * @param userId активный пользователь — см. [revokeCommand].
+     */
+    fun grantCommand(
+        packageName: String,
+        permission: String,
+        isRuntime: Boolean = false,
+        userId: Int? = null
+    ): String? {
+        val detail = describePermission(permission, isRuntime)
+        return when (detail.kind) {
+            PermissionKind.RUNTIME -> "pm grant${userOption(userId)} $packageName $permission"
+            PermissionKind.APP_OP -> detail.appOp?.let {
+                appOpCommand(packageName, it, grant = true, userId = userId)
+            }
+            PermissionKind.BATTERY -> batteryCommand(packageName, grant = true)
+            PermissionKind.SPECIAL_ACCESS, PermissionKind.MANIFEST, PermissionKind.NORMAL -> null
+        }
+    }
+
+    /**
+     * Команда выдачи runtime-разрешения.
+     *
+     * В отличие от [grantCommand] всегда возвращает команду: тип разрешения
+     * здесь уже известен — runtime.
+     */
+    fun runtimeGrantCommand(
+        packageName: String,
+        permission: String,
+        userId: Int? = null
+    ): String = "pm grant${userOption(userId)} $packageName $permission"
+
+    /**
+     * Команда отзыва runtime-разрешения.
+     *
+     * В отличие от [revokeCommand] всегда возвращает команду.
+     */
+    fun runtimeRevokeCommand(
+        packageName: String,
+        permission: String,
+        userId: Int? = null
+    ): String = "pm revoke${userOption(userId)} $packageName $permission"
+
+    /**
+     * Команда AppOps: `appops set [--user N] <pkg> <OP> allow|ignore`.
+     *
+     * @param userId активный пользователь — без него appops работает с user 0.
+     */
+    fun appOpCommand(
+        packageName: String,
+        op: String,
+        grant: Boolean,
+        userId: Int? = null
+    ): String {
+        val mode = if (grant) "allow" else "ignore"
+        return "appops set${userOption(userId)} $packageName $op $mode"
+    }
+
+    /** Чтение режима AppOps: `appops get [--user N] <pkg> <OP>`. */
+    fun appOpGetCommand(packageName: String, op: String, userId: Int? = null): String =
+        "appops get${userOption(userId)} $packageName $op"
+
+    /** Включение или исключение приложения из оптимизации батареи. */
+    fun batteryCommand(packageName: String, grant: Boolean): String {
+        val sign = if (grant) "+" else "-"
+        return "cmd deviceidle whitelist ${sign}pkg $packageName"
+    }
+
+    /** Текущий список исключений из оптимизации батареи. */
+    fun batteryListCommand(): String = "cmd deviceidle whitelist"
+
+    /** Необязательный параметр `--user N` для команд pm и appops. */
+    private fun userOption(userId: Int?): String =
+        if (userId == null) "" else " --user $userId"
+
+    /**
      * Диагностическая команда — ничего не меняет, только показывает состояние.
      * Используется для QUERY_ALL_PACKAGES и специальных доступов.
      */
-    fun inspectCommand(packageName: String, permission: String, isRuntime: Boolean = false): String {
+    fun inspectCommand(
+        packageName: String,
+        permission: String,
+        isRuntime: Boolean = false,
+        userId: Int? = null
+    ): String {
         val detail = describePermission(permission, isRuntime)
         return when (detail.kind) {
-            PermissionKind.MANIFEST -> "appops get $packageName $OPSTR_QUERY_ALL_PACKAGES"
-            PermissionKind.APP_OP -> detail.appOp?.let { "appops get $packageName $it" }
-                ?: "dumpsys package $packageName"
-            PermissionKind.BATTERY -> "cmd deviceidle whitelist"
+            PermissionKind.MANIFEST ->
+                "appops get${userOption(userId)} $packageName $OPSTR_QUERY_ALL_PACKAGES"
+            PermissionKind.APP_OP -> detail.appOp?.let {
+                appOpGetCommand(packageName, it, userId)
+            } ?: "dumpsys package $packageName"
+            PermissionKind.BATTERY -> batteryListCommand()
             PermissionKind.RUNTIME, PermissionKind.SPECIAL_ACCESS, PermissionKind.NORMAL ->
                 "dumpsys package $packageName"
         }
@@ -186,7 +271,8 @@ object PermissionHelper {
      * Полный список операций AppOps приложения — то есть что ему реально
      * разрешено делать сейчас. Команда ничего не меняет, только показывает.
      */
-    fun appOpsListCommand(packageName: String): String = "appops get $packageName"
+    fun appOpsListCommand(packageName: String, userId: Int? = null): String =
+        "appops get${userOption(userId)} $packageName"
 
     /**
      * Отключение приложения для текущего пользователя.
@@ -195,10 +281,12 @@ object PermissionHelper {
      * остаётся в манифесте, но приложение не запускается и ничего не видит.
      * Действие обратимо — `pm enable` возвращает приложение как было.
      */
-    fun disableAppCommand(packageName: String): String = "pm disable-user --user 0 $packageName"
+    fun disableAppCommand(packageName: String, userId: Int = 0): String =
+        "pm disable-user --user $userId $packageName"
 
     /** Обратное действие: включить отключённое приложение. */
-    fun enableAppCommand(packageName: String): String = "pm enable --user 0 $packageName"
+    fun enableAppCommand(packageName: String, userId: Int = 0): String =
+        "pm enable --user $userId $packageName"
 
     /** Команда в формате для ручного выполнения через ADB. */
     fun adbCommand(command: String): String = "adb shell $command"
@@ -211,16 +299,17 @@ object PermissionHelper {
         packageName: String,
         permission: String,
         currentlyGranted: Boolean,
-        isRuntime: Boolean = false
+        isRuntime: Boolean = false,
+        userId: Int? = null
     ): String {
         val detail = describePermission(permission, isRuntime)
         val command = if (detail.kind.supportsShellCommand) {
-            if (currentlyGranted) revokeCommand(packageName, permission, isRuntime)
-            else grantCommand(packageName, permission, isRuntime)
+            if (currentlyGranted) revokeCommand(packageName, permission, isRuntime, userId)
+            else grantCommand(packageName, permission, isRuntime, userId)
         } else {
             null
         }
-        return adbCommand(command ?: inspectCommand(packageName, permission))
+        return adbCommand(command ?: inspectCommand(packageName, permission, isRuntime, userId))
     }
 
     fun copyToClipboard(context: Context, label: String, text: String) {

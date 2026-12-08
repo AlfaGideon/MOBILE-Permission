@@ -43,15 +43,26 @@ object AppScanner {
                 val pkgInfo = pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS)
                 val permissions = pkgInfo.requestedPermissions?.toList() ?: emptyList()
                 val flags = pkgInfo.requestedPermissionsFlags ?: IntArray(0)
+                val hasQuery = permissions.contains(QUERY_ALL_PACKAGES)
+                val runtimePermissions = permissions.filter { isRuntimePermission(pm, it) }.toSet()
                 val granted = mutableSetOf<String>()
                 val denied = mutableSetOf<String>()
                 permissions.forEachIndexed { index, perm ->
                     val flag = flags.getOrElse(index) { 0 }
-                    // PackageInfo.REQUESTED_PERMISSION_GRANTED == 1
-                    if (flag and 1 == 1) granted.add(perm) else denied.add(perm)
+                    val isGranted = if (perm in runtimePermissions) {
+                        // Runtime-разрешения: платформа ставит бит
+                        // REQUESTED_PERMISSION_GRANTED. Бит REQUIRED (1)
+                        // выставляется для КАЖДОГО запрошенного разрешения,
+                        // поэтому по нему судить о выдаче нельзя.
+                        isGrantedByFlags(flag)
+                    } else {
+                        // Install-time разрешения выдаются при установке, и
+                        // requestedPermissionsFlags их состояние не отражает —
+                        // платформа сообщает о нём только через checkPermission.
+                        isInstallTimeGranted(pm, pkg, perm)
+                    }
+                    if (isGranted) granted.add(perm) else denied.add(perm)
                 }
-                val hasQuery = permissions.contains(QUERY_ALL_PACKAGES)
-                val runtimePermissions = permissions.filter { isRuntimePermission(pm, it) }.toSet()
                 val appName = try {
                     pm.getApplicationLabel(info).toString()
                 } catch (e: Exception) {
@@ -97,23 +108,59 @@ object AppScanner {
      * устаревает (новые версии Android добавляют разрешения), а protectionLevel —
      * единственный источник правды. Базовый уровень занимает младшие 4 бита.
      */
-    private fun isRuntimePermission(pm: PackageManager, permission: String): Boolean {
-        RUNTIME_CACHE[permission]?.let { return it }
-        val result = try {
-            val info = pm.getPermissionInfo(permission, 0)
-            (info.protectionLevel and PROTECTION_BASE_MASK) == PermissionInfo.PROTECTION_DANGEROUS
-        } catch (e: Exception) {
-            false
+    private fun isRuntimePermission(pm: PackageManager, permission: String): Boolean =
+        baseProtectionLevel(pm, permission) == PermissionInfo.PROTECTION_DANGEROUS
+
+    /**
+     * Состояние install-time разрешения (выдано при установке).
+     *
+     * Для уровня NORMAL ответ всегда «выдано»: такие разрешения платформа
+     * выдаёт автоматически, и пользователь их не отзывает. Для остальных
+     * (signature, internal) состояние спрашивается у платформы через
+     * PackageManager.checkPermission — только она знает, выдано ли разрешение
+     * в текущем пользователе (AOSP ApplicationPackageManager.checkPermission
+     * подставляет user вызывающего процесса).
+     */
+    private fun isInstallTimeGranted(
+        pm: PackageManager,
+        packageName: String,
+        permission: String
+    ): Boolean {
+        if (baseProtectionLevel(pm, permission) == PermissionInfo.PROTECTION_NORMAL) {
+            return true
         }
-        RUNTIME_CACHE[permission] = result
-        return result
+        return try {
+            pm.checkPermission(permission, packageName) == PackageManager.PERMISSION_GRANTED
+        } catch (e: Exception) {
+            true
+        }
+    }
+
+    /**
+     * Базовый уровень защиты разрешения (младшие 4 бита protectionLevel).
+     *
+     * PROTECTION_UNKNOWN — разрешения нет в системе (например, вендорское
+     * разрешение другого приложения).
+     */
+    private fun baseProtectionLevel(pm: PackageManager, permission: String): Int {
+        PROTECTION_CACHE[permission]?.let { return it }
+        val level = try {
+            pm.getPermissionInfo(permission, 0).protectionLevel and PROTECTION_BASE_MASK
+        } catch (e: Exception) {
+            PROTECTION_UNKNOWN
+        }
+        PROTECTION_CACHE[permission] = level
+        return level
     }
 
     /** Кэш: уникальных разрешений у всех приложений всего несколько десятков. */
-    private val RUNTIME_CACHE = mutableMapOf<String, Boolean>()
+    private val PROTECTION_CACHE = mutableMapOf<String, Int>()
 
     /** Младшие 4 бита protectionLevel — это базовый уровень защиты. */
     private const val PROTECTION_BASE_MASK = 0xF
+
+    /** Разрешение неизвестно платформе. */
+    private const val PROTECTION_UNKNOWN = -1
 
     private fun isPackageEnabled(pm: PackageManager, pkg: String): Boolean {
         return try {
